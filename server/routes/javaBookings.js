@@ -21,6 +21,8 @@ async function forward(res, javaPath, options = {}) {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const body = await upstream.text();
+    console.log('[Java Proxy] Upstream status:', upstream.status);
+    console.log('[Java Proxy] Upstream response:', body);
     res.status(upstream.status);
     res.type(upstream.headers.get('content-type') || 'application/json');
     return res.send(body);
