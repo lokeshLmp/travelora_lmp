@@ -1,29 +1,49 @@
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const User = require('../models/User');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'travelora_super_secret_jwt_key_2026';
 
 const protect = async (req, res, next) => {
-  let token;
-  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-    try {
-      token = req.headers.authorization.split(' ')[1];
-      if (token.startsWith('demo-jwt')) {
-        req.user = { id: 'usr-demo', name: 'Demo Traveler', role: 'user' };
-        return next();
-      }
-      const decoded = jwt.verify(token, JWT_SECRET);
-      req.user = await User.findById(decoded.id).select('-password');
-      return next();
-    } catch (err) {
-      return res.status(401).json({ success: false, message: 'Not authorized, token invalid' });
-    }
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) {
+    return res.status(401).json({ success: false, message: 'Not authorized: token missing' });
   }
-  return next();
+
+  const token = header.slice(7).trim();
+  if (!token) {
+    return res.status(401).json({ success: false, message: 'Not authorized: token empty' });
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (decoded.demo && decoded.id) {
+      req.user = {
+        id: decoded.id,
+        name: decoded.name || 'Demo User',
+        email: decoded.email || '',
+        role: decoded.role || 'user',
+      };
+      return next();
+    }
+
+    if (mongoose.connection.readyState === 1 && decoded.id) {
+      const dbUser = await User.findById(decoded.id).select('-password');
+      if (!dbUser) {
+        return res.status(401).json({ success: false, message: 'Not authorized: user not found' });
+      }
+      req.user = dbUser;
+      return next();
+    }
+
+    return res.status(401).json({ success: false, message: 'Not authorized: invalid session' });
+  } catch (err) {
+    return res.status(401).json({ success: false, message: 'Not authorized: token invalid or expired' });
+  }
 };
 
 const adminOnly = (req, res, next) => {
-  if (req.user && (req.user.role === 'admin' || req.user.id === 'usr-admin')) {
+  if (req.user && req.user.role === 'admin') {
     return next();
   }
   return res.status(403).json({ success: false, message: 'Forbidden: Admin access required' });

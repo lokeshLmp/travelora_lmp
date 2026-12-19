@@ -11,7 +11,7 @@ export default function DestinationCard({ destination }) {
   return (
     <div className="card-premium group overflow-hidden flex flex-col h-full">
       {/* Image Container with Badge */}
-      <div className="relative aspect-4/3 overflow-hidden bg-slate-100">
+      <div className="relative aspect-[4/3] overflow-hidden bg-slate-100">
         <img
           src={destination.image}
           alt={destination.name}
@@ -23,7 +23,7 @@ export default function DestinationCard({ destination }) {
         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"></div>
 
         {/* Category Tag */}
-        <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-white/90 backdrop-blur-sm text-xs font-bold text-slate-800 shadow-xs">
+        <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-white/90 backdrop-blur-sm text-xs font-bold text-slate-800 shadow-sm">
           {destination.category}
         </span>
 
@@ -34,7 +34,7 @@ export default function DestinationCard({ destination }) {
             e.stopPropagation();
             toggleWishlist({ ...destination, type: 'destination' });
           }}
-          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 backdrop-blur-sm flex items-center justify-center text-slate-600 hover:text-red-500 transition-colors shadow-xs"
+          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 backdrop-blur-sm flex items-center justify-center text-slate-600 hover:text-red-500 transition-colors shadow-sm"
           title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
           aria-label="Wishlist toggle"
         >

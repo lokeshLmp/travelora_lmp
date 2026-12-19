@@ -87,7 +87,7 @@ export default function Login() {
           <div className="space-y-1.5">
             <div className="flex justify-between items-center text-xs">
               <label className="font-bold text-slate-700">Password</label>
-              <span className="text-slate-400 hover:text-secondary cursor-pointer">Forgot?</span>
+              <button type="button" onClick={() => setError("Demo mode: use the 1-click Demo Traveler or Demo Admin buttons below.")} className="text-slate-400 hover:text-secondary text-xs">Forgot?</button>
             </div>
             <div className="relative">
               <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />

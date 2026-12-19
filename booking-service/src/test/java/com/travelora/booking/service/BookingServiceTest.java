@@ -121,6 +121,44 @@ class BookingServiceTest {
         assertThat(service.getBookingsByUser("u1")).hasSize(1);
     }
 
+
+    @Test
+    void createBookingRecomputesAuthoritativeTotalFromBasePrice() {
+        Pricing tampered = new Pricing();
+        tampered.setBasePrice(14999);
+        tampered.setRoomCost(5000);
+        tampered.setInsuranceCost(998);
+        tampered.setDiscount(500);
+        tampered.setTotal(1); // tampered client total
+
+        BookingRequest request = new BookingRequest("u1", "pkg-1", "Goa Escape", "Goa", "4 Days / 3 Nights",
+                LocalDate.now().plusDays(7).toString(), 2, List.of(), "Premium", contact(), tampered, "upi");
+
+        Booking saved = service.createBooking(request);
+        double expectedSubtotal = (14999 * 2) + 5000 + 998; // 35996
+        double expectedTaxes = Math.round(expectedSubtotal * 0.12); // 4320
+        assertThat(saved.getPricing().getSubtotal()).isEqualTo(expectedSubtotal);
+        assertThat(saved.getPricing().getTaxes()).isEqualTo(expectedTaxes);
+        assertThat(saved.getPricing().getServiceFee()).isEqualTo(350);
+        assertThat(saved.getPricing().getTotal()).isEqualTo(expectedSubtotal + expectedTaxes + 350 - 500);
+    }
+
+    @Test
+    void createBookingRejectsInvalidDiscountAndPaymentMethod() {
+        Pricing badDiscount = new Pricing();
+        badDiscount.setBasePrice(14999);
+        badDiscount.setDiscount(9999);
+        badDiscount.setTotal(20000);
+        BookingRequest badDiscountReq = new BookingRequest("u1", "pkg-1", "Goa Escape", "Goa", "4D/3N",
+                LocalDate.now().plusDays(7).toString(), 2, List.of(), "Standard", contact(), badDiscount, "upi");
+        assertThatThrownBy(() -> service.createBooking(badDiscountReq)).isInstanceOf(InvalidBookingException.class);
+
+        Pricing okPricing = new Pricing();
+        okPricing.setTotal(29998);
+        BookingRequest badMethodReq = new BookingRequest("u1", "pkg-1", "Goa Escape", "Goa", "4D/3N",
+                LocalDate.now().plusDays(7).toString(), 2, List.of(), "Standard", contact(), okPricing, "crypto");
+        assertThatThrownBy(() -> service.createBooking(badMethodReq)).isInstanceOf(InvalidBookingException.class);
+    }
     // ---- helpers ----
     private static Contact contact() {
         Contact contact = new Contact();

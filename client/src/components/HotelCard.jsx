@@ -11,7 +11,7 @@ export default function HotelCard({ hotel }) {
   return (
     <div className="card-premium group overflow-hidden flex flex-col md:flex-row bg-white">
       {/* Image Section */}
-      <div className="relative md:w-2/5 aspect-16/10 md:aspect-auto overflow-hidden bg-slate-100 shrink-0">
+      <div className="relative md:w-2/5 aspect-[16/10] md:aspect-auto overflow-hidden bg-slate-100 shrink-0">
         <img
           src={hotel.image}
           alt={hotel.name}
@@ -21,7 +21,7 @@ export default function HotelCard({ hotel }) {
           }}
         />
         {hotel.featured && (
-          <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-primary text-white text-[11px] font-bold shadow-xs">
+          <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-primary text-white text-[11px] font-bold shadow-sm">
             Luxury Pick
           </span>
         )}
@@ -31,7 +31,7 @@ export default function HotelCard({ hotel }) {
             e.stopPropagation();
             toggleWishlist({ ...hotel, type: 'hotel' });
           }}
-          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 backdrop-blur-sm flex items-center justify-center text-slate-600 hover:text-red-500 transition-colors shadow-xs"
+          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 backdrop-blur-sm flex items-center justify-center text-slate-600 hover:text-red-500 transition-colors shadow-sm"
           title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
           aria-label="Wishlist toggle"
         >

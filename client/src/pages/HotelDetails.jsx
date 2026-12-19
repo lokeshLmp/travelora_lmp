@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { hotelsData } from '../data/hotels';
 import { formatCurrency } from '../utils/formatters';
 import { useWishlist } from '../hooks/useWishlist';
+import EmptyState from '../components/EmptyState';
 import {
   Star,
   MapPin,
@@ -22,14 +23,35 @@ export default function HotelDetails() {
   const navigate = useNavigate();
   const { isInWishlist, toggleWishlist } = useWishlist();
 
-  const hotel = hotelsData.find((h) => h.id === id) || hotelsData[0];
-  const isWishlisted = isInWishlist(hotel.id);
+  const hotel = hotelsData.find((h) => h.id === id);
+  const [selectedRoom, setSelectedRoom] = useState(() =>
+    hotel?.roomTypes?.[0] || (hotel ? { name: 'Standard Deluxe', price: hotel.pricePerNight } : null)
+  );
 
-  const [selectedRoom, setSelectedRoom] = useState(hotel.roomTypes?.[0] || { name: 'Standard Deluxe', price: hotel.pricePerNight });
+  useEffect(() => {
+    if (hotel) {
+      setSelectedRoom(hotel.roomTypes?.[0] || { name: 'Standard Deluxe', price: hotel.pricePerNight });
+    }
+  }, [hotel]);
+
+  if (!hotel) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 py-16">
+        <EmptyState
+          title="Hotel Not Found"
+          description="We could not locate this property. Browse our curated list of hotels and resorts."
+          actionText="Browse Hotels"
+          onAction={() => navigate('/hotels')}
+        />
+      </div>
+    );
+  }
+  const isWishlisted = isInWishlist(hotel.id);
   const [nights, setNights] = useState(2);
   const [guests, setGuests] = useState(2);
 
-  const totalStayCost = selectedRoom.price * nights;
+  const activeRoom = selectedRoom || hotel.roomTypes?.[0] || { name: 'Standard Deluxe', price: hotel.pricePerNight };
+  const totalStayCost = activeRoom.price * nights;
 
   return (
     <div className="pb-20 space-y-12">
@@ -38,7 +60,7 @@ export default function HotelDetails() {
         <img
           src={hotel.image}
           alt={hotel.name}
-          className="w-full h-full object-cover object-center brightness-75"
+          className="w-full h-full object-cover object-center brightness-75" onError={(e) => { e.target.src = "https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1200&q=80"; }}
         />
         <div className="absolute inset-0 bg-gradient-to-t from-primary via-primary/40 to-transparent"></div>
 
@@ -61,7 +83,7 @@ export default function HotelDetails() {
 
         <div className="absolute bottom-8 left-4 sm:left-8 right-4 sm:right-8 max-w-7xl mx-auto z-10 text-white space-y-2">
           <div className="flex items-center gap-2">
-            <span className="px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold shadow-xs">
+            <span className="px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold shadow-sm">
               Verified 5★ Luxury
             </span>
             <div className="flex items-center gap-1 bg-black/40 backdrop-blur-md px-2.5 py-1 rounded-full text-xs font-semibold">
@@ -115,7 +137,7 @@ export default function HotelDetails() {
                 <h2 className="text-xl font-bold text-slate-900">Select Room Category</h2>
                 <div className="space-y-3">
                   {hotel.roomTypes.map((room, idx) => {
-                    const isSelected = selectedRoom.name === room.name;
+                    const isSelected = activeRoom.name === room.name;
                     return (
                       <div
                         key={idx}
@@ -154,7 +176,7 @@ export default function HotelDetails() {
                 <div>
                   <span className="text-xs text-slate-400 block font-medium">Selected Room</span>
                   <span className="text-lg font-extrabold text-primary">
-                    {formatCurrency(selectedRoom.price)}
+                    {formatCurrency(activeRoom.price)}
                   </span>
                   <span className="text-[11px] text-slate-500"> / night</span>
                 </div>

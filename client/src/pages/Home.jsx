@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import Modal from '../components/Modal';
 import { Link, useNavigate } from 'react-router-dom';
 import Hero from '../components/Hero';
 import DestinationCard from '../components/DestinationCard';
@@ -26,6 +27,7 @@ import {
 
 export default function Home() {
   const navigate = useNavigate();
+  const [activeGuide, setActiveGuide] = useState(null);
 
   // Quick Action cards data
   const quickActions = [
@@ -218,7 +220,7 @@ export default function Home() {
             {benefits.map((b, i) => {
               const Icon = b.icon;
               return (
-                <div key={i} className="p-6 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-xs space-y-3">
+                <div key={i} className="p-6 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-sm space-y-3">
                   <div className="w-10 h-10 rounded-xl bg-secondary/20 flex items-center justify-center text-secondary">
                     <Icon className="w-5 h-5" />
                   </div>
@@ -306,20 +308,26 @@ export default function Home() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             {inspirationsData.map((art) => (
-              <div key={art.id} className="card-premium group overflow-hidden flex flex-col bg-white">
-                <div className="aspect-16/10 overflow-hidden relative">
+              <button
+                key={art.id}
+                type="button"
+                onClick={() => setActiveGuide(art)}
+                className="card-premium group overflow-hidden flex flex-col bg-white text-left w-full"
+              >
+                <div className="aspect-[16/10] w-full overflow-hidden relative bg-slate-100">
                   <img
                     src={art.image}
                     alt={art.title}
+                    loading="lazy"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                   />
-                  <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-xs text-[10px] font-bold text-white">
+                  <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-sm text-[10px] font-bold text-white">
                     {art.tag}
                   </span>
                 </div>
-                <div className="p-4 flex-1 flex flex-col justify-between space-y-2">
+                <div className="p-4 flex-1 flex flex-col justify-between space-y-2 w-full">
                   <div className="space-y-1">
-                    <span className="text-[10px] text-slate-400 font-medium">{art.readTime}</span>
+                    <span className="text-[10px] text-slate-500 font-medium">{art.readTime} · {art.category}</span>
                     <h3 className="text-xs sm:text-sm font-bold text-slate-900 group-hover:text-secondary transition-colors line-clamp-2">
                       {art.title}
                     </h3>
@@ -331,7 +339,7 @@ export default function Home() {
                     Read guide <ArrowRight className="w-3 h-3" />
                   </span>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </section>
@@ -378,6 +386,49 @@ export default function Home() {
         </section>
 
       </div>
+      <Modal
+        isOpen={Boolean(activeGuide)}
+        onClose={() => setActiveGuide(null)}
+        title={activeGuide?.category || 'Travel Guide'}
+        maxWidth="max-w-xl"
+      >
+        {activeGuide && (
+          <div className="space-y-4">
+            <img
+              src={activeGuide.image}
+              alt={activeGuide.title}
+              className="w-full aspect-[16/9] object-cover rounded-2xl bg-slate-100"
+            />
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <span className="px-2.5 py-0.5 rounded-full bg-secondary-light text-secondary font-bold">{activeGuide.tag}</span>
+              <span>{activeGuide.readTime}</span>
+            </div>
+            <h3 className="text-lg font-bold text-primary leading-snug">{activeGuide.title}</h3>
+            <p className="text-sm text-slate-600 leading-relaxed">{activeGuide.snippet}</p>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Plan early to lock in better stays and flexible cancellation options. Compare curated packages on Travelora for transparent INR pricing with all taxes calculated upfront.
+            </p>
+            <div className="pt-2 flex flex-wrap justify-end gap-2 border-t border-slate-100">
+              <button type="button" onClick={() => setActiveGuide(null)} className="btn-outline text-xs">
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const tag = activeGuide.tag;
+                  setActiveGuide(null);
+                  const dest = tag === 'Nature' ? 'Kerala' : tag === 'Mountains' ? 'Manali' : 'Goa';
+                  navigate(`/packages?search=${encodeURIComponent(dest)}`);
+                }}
+                className="btn-accent text-xs font-bold gap-1.5"
+              >
+                <span>Explore Related Packages</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

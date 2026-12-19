@@ -1,9 +1,61 @@
+const crypto = require('crypto');
+const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
 
+const ALLOWED_PAYMENT_METHODS = new Set(['upi', 'card', 'netbanking']);
+const ALLOWED_DISCOUNTS = new Set([0, 500, 1000]);
+const GST_RATE = 0.12;
+const SERVICE_FEE = 350;
+
 const generateBookingId = () => {
-  const randomNum = Math.floor(10000 + Math.random() * 90000);
-  return `TRV-2026-${randomNum}`;
+  const year = new Date().getFullYear();
+  const randomNum = 10000 + crypto.randomInt(90000);
+  return `TRV-${year}-${randomNum}`;
 };
+
+function computeAuthoritativePricing(pricing, travellersCount) {
+  if (!pricing || typeof pricing !== 'object') {
+    return { error: 'pricing details are required.' };
+  }
+  const basePrice = Math.round(Number(pricing.basePrice));
+  const roomCost = Math.round(Number(pricing.roomCost) || 0);
+  const insuranceCost = Math.round(Number(pricing.insuranceCost) || 0);
+  const discount = Math.round(Number(pricing.discount) || 0);
+
+  if (!Number.isFinite(basePrice) || basePrice <= 0) {
+    return { error: 'pricing.basePrice must be greater than zero.' };
+  }
+  if (roomCost < 0 || insuranceCost < 0 || discount < 0) {
+    return { error: 'Pricing components cannot be negative.' };
+  }
+  if (!ALLOWED_DISCOUNTS.has(discount)) {
+    return { error: 'Invalid promotional discount amount.' };
+  }
+
+  const baseSubtotal = basePrice * travellersCount;
+  const subtotal = baseSubtotal + roomCost + insuranceCost;
+  if (discount > subtotal) {
+    return { error: 'Discount cannot exceed subtotal.' };
+  }
+  const taxes = Math.round(subtotal * GST_RATE);
+  const serviceFee = SERVICE_FEE;
+  const total = Math.max(0, subtotal + taxes + serviceFee - discount);
+
+  return {
+    pricing: {
+      basePrice,
+      travellerCount: travellersCount,
+      baseSubtotal,
+      roomCost,
+      insuranceCost,
+      subtotal,
+      taxes,
+      serviceFee,
+      discount,
+      total,
+    },
+  };
+}
 
 exports.createBooking = async (req, res) => {
   try {
@@ -19,101 +71,110 @@ exports.createBooking = async (req, res) => {
       contact,
       pricing,
       paymentMethod,
-      userId
-    } = req.body;
+      userId,
+    } = req.body || {};
 
-    // Validation
-    if (!destination || !travelDate || !travellersCount || Number(travellersCount) < 1) {
+    const count = Number(travellersCount);
+    if (!destination || !travelDate || !Number.isInteger(count) || count < 1 || count > 50) {
       return res.status(400).json({
         success: false,
-        message: 'Invalid booking data: destination, travel date, and valid traveller count are required.'
+        message: 'Invalid booking data: destination, travelDate, and valid travellersCount (1–50) are required.',
       });
     }
-
+    const todayIso = new Date().toISOString().split('T')[0];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(travelDate)) || String(travelDate) < todayIso) {
+      return res.status(400).json({
+        success: false,
+        message: 'travelDate must be a valid date today or in the future (YYYY-MM-DD).',
+      });
+    }
     if (!contact || !contact.name || !contact.email || !contact.phone) {
       return res.status(400).json({
         success: false,
-        message: 'Lead passenger contact details are required.'
+        message: 'Lead passenger contact details are required.',
       });
     }
 
-    const bookingId = generateBookingId();
+    const method = String(paymentMethod || 'upi').toLowerCase();
+    if (!ALLOWED_PAYMENT_METHODS.has(method)) {
+      return res.status(400).json({
+        success: false,
+        message: 'paymentMethod must be one of: upi, card, netbanking.',
+      });
+    }
+
+    const pricingResult = computeAuthoritativePricing(pricing, count);
+    if (pricingResult.error) {
+      return res.status(400).json({ success: false, message: pricingResult.error });
+    }
 
     const bookingData = {
-      bookingId,
+      bookingId: generateBookingId(),
       userId: userId || 'guest-user',
       packageId: packageId || 'custom-pkg',
       packageName: packageName || 'Custom Travel Package',
-      destination,
+      destination: String(destination).trim(),
       duration: duration || '4 Days / 3 Nights',
-      travelDate,
-      travellersCount: Number(travellersCount),
-      travellersList: travellersList || [],
+      travelDate: String(travelDate),
+      travellersCount: count,
+      travellersList: Array.isArray(travellersList) ? travellersList : [],
       roomTierName: roomTierName || 'Standard Deluxe Room',
-      contact,
-      pricing: pricing || { total: 14999 * Number(travellersCount) },
-      paymentMethod: paymentMethod || 'upi',
+      contact: {
+        name: String(contact.name).trim(),
+        email: String(contact.email).trim(),
+        phone: String(contact.phone).trim(),
+        specialRequests: String(contact.specialRequests || '').trim(),
+      },
+      pricing: pricingResult.pricing,
+      paymentMethod: method,
       status: 'CONFIRMED',
-      createdAt: new Date()
+      createdAt: new Date(),
     };
 
-    try {
-      const created = await Booking.create(bookingData);
-      return res.status(201).json({
-        success: true,
-        bookingId: created.bookingId,
-        status: created.status,
-        booking: created
-      });
-    } catch (dbErr) {
-      // Demo Fallback
-      return res.status(201).json({
-        success: true,
-        bookingId,
-        status: 'CONFIRMED',
-        booking: bookingData
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({
+        success: false,
+        message: 'The booking database is not currently connected. Your booking was not persisted.',
       });
     }
+
+    const created = await Booking.create(bookingData);
+    return res.status(201).json({
+      success: true,
+      bookingId: created.bookingId,
+      status: created.status,
+      booking: created,
+    });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: 'Could not save booking.' });
   }
 };
 
 exports.getBookingById = async (req, res) => {
   try {
     const { id } = req.params;
-    try {
-      const booking = await Booking.findOne({ bookingId: id });
-      if (booking) return res.json({ success: true, data: booking });
-    } catch (err) {}
-
-    return res.json({
-      success: true,
-      data: {
-        bookingId: id,
-        destination: 'Goa',
-        packageName: 'Goa Escape',
-        status: 'CONFIRMED',
-        travelDate: '2026-09-15'
-      }
-    });
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ success: false, message: 'Database unavailable.' });
+    }
+    const booking = await Booking.findOne({ bookingId: id });
+    if (!booking) {
+      return res.status(404).json({ success: false, message: 'Booking not found.' });
+    }
+    return res.json({ success: true, data: booking });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: 'Could not fetch booking.' });
   }
 };
 
 exports.getUserBookings = async (req, res) => {
   try {
     const { userId } = req.params;
-    try {
-      const bookings = await Booking.find({ userId }).sort({ createdAt: -1 });
-      if (bookings && bookings.length > 0) {
-        return res.json({ success: true, data: bookings });
-      }
-    } catch (err) {}
-
-    return res.json({ success: true, data: [] });
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ success: false, message: 'Database unavailable.' });
+    }
+    const bookings = await Booking.find({ userId }).sort({ createdAt: -1 });
+    return res.json({ success: true, data: bookings });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({ success: false, message: 'Could not fetch user bookings.' });
   }
 };

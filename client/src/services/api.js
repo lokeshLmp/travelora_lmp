@@ -3,16 +3,37 @@ import { packagesData } from '../data/packages';
 import { hotelsData } from '../data/hotels';
 import { reviewsData } from '../data/reviews';
 import { storageService } from './storageService';
-import { generateBookingId } from '../utils/formatters';
 
 // Empty by default: the React app calls the same server it was loaded from (Vite proxy in
 // development, the Node server in production). Set VITE_API_BASE_URL only if the API lives elsewhere.
 const API_BASE = `${(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')}/api`;
 
+const DEMO_ACCOUNTS = {
+  'admin@travelora.com': {
+    password: 'admin123',
+    user: { id: 'usr-admin', name: 'Travelora Admin', email: 'admin@travelora.com', role: 'admin', phone: '+91 98765 43210' },
+    token: 'demo-local-admin-session',
+  },
+  'user@travelora.com': {
+    password: 'travelora123',
+    user: { id: 'usr-demo-traveler', name: 'Aarav Sharma', email: 'user@travelora.com', role: 'user', phone: '+91 98765 01234' },
+    token: 'demo-local-user-session',
+  },
+};
+
+function authHeaders() {
+  const token = storageService.getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function isNetworkFailure(err) {
+  return err instanceof TypeError || err?.name === 'TimeoutError' || err?.name === 'AbortError';
+}
+
 // Helper to check if server is reachable
 export const checkServerHealth = async () => {
   try {
-    const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${API_BASE}/health`, { signal: AbortSignal.timeout(2500) });
     return res.ok;
   } catch {
     return false;
@@ -29,9 +50,8 @@ export const api = {
       const data = await res.json();
       return data.data || data;
     } catch {
-      // Demo Fallback
       if (category && category !== 'All') {
-        return destinationsData.filter(d => d.category.toLowerCase() === category.toLowerCase());
+        return destinationsData.filter((d) => d.category.toLowerCase() === category.toLowerCase());
       }
       return destinationsData;
     }
@@ -39,12 +59,13 @@ export const api = {
 
   getDestinationById: async (id) => {
     try {
-      const res = await fetch(`${API_BASE}/destinations/${id}`);
+      const res = await fetch(`${API_BASE}/destinations/${encodeURIComponent(id)}`);
+      if (res.status === 404) return null;
       if (!res.ok) throw new Error('API Error');
       const data = await res.json();
       return data.data || data;
     } catch {
-      return destinationsData.find(d => d.id === id) || null;
+      return destinationsData.find((d) => d.id === id) || null;
     }
   },
 
@@ -57,22 +78,24 @@ export const api = {
       const data = await res.json();
       return data.data || data;
     } catch {
-      let filtered = [...packagesData];
+      const source = storageService.getCustomPackages() || packagesData;
+      let filtered = [...source];
       if (filters.destination) {
-        filtered = filtered.filter(p => p.destination.toLowerCase().includes(filters.destination.toLowerCase()));
+        filtered = filtered.filter((p) => p.destination.toLowerCase().includes(filters.destination.toLowerCase()));
       }
       if (filters.category && filters.category !== 'All') {
-        filtered = filtered.filter(p => p.category.toLowerCase() === filters.category.toLowerCase());
+        filtered = filtered.filter((p) => p.category.toLowerCase() === filters.category.toLowerCase());
       }
       if (filters.maxPrice) {
-        filtered = filtered.filter(p => p.price <= Number(filters.maxPrice));
+        filtered = filtered.filter((p) => p.price <= Number(filters.maxPrice));
       }
       if (filters.search) {
         const q = filters.search.toLowerCase();
-        filtered = filtered.filter(p => 
-          p.title.toLowerCase().includes(q) || 
-          p.destination.toLowerCase().includes(q) ||
-          p.travelType.toLowerCase().includes(q)
+        filtered = filtered.filter(
+          (p) =>
+            p.title.toLowerCase().includes(q) ||
+            p.destination.toLowerCase().includes(q) ||
+            p.travelType.toLowerCase().includes(q)
         );
       }
       return filtered;
@@ -81,12 +104,14 @@ export const api = {
 
   getPackageById: async (id) => {
     try {
-      const res = await fetch(`${API_BASE}/packages/${id}`);
+      const res = await fetch(`${API_BASE}/packages/${encodeURIComponent(id)}`);
+      if (res.status === 404) return null;
       if (!res.ok) throw new Error('API Error');
       const data = await res.json();
       return data.data || data;
     } catch {
-      return packagesData.find(p => p.id === id) || null;
+      const source = storageService.getCustomPackages() || packagesData;
+      return source.find((p) => p.id === id) || null;
     }
   },
 
@@ -101,20 +126,21 @@ export const api = {
     } catch {
       let filtered = [...hotelsData];
       if (filters.destination) {
-        filtered = filtered.filter(h => h.destination.toLowerCase().includes(filters.destination.toLowerCase()));
+        filtered = filtered.filter((h) => h.destination.toLowerCase().includes(filters.destination.toLowerCase()));
       }
       if (filters.maxPrice) {
-        filtered = filtered.filter(h => h.pricePerNight <= Number(filters.maxPrice));
+        filtered = filtered.filter((h) => h.pricePerNight <= Number(filters.maxPrice));
       }
       if (filters.rating) {
-        filtered = filtered.filter(h => h.rating >= Number(filters.rating));
+        filtered = filtered.filter((h) => h.rating >= Number(filters.rating));
       }
       if (filters.search) {
         const q = filters.search.toLowerCase();
-        filtered = filtered.filter(h => 
-          h.name.toLowerCase().includes(q) || 
-          h.location.toLowerCase().includes(q) ||
-          h.destination.toLowerCase().includes(q)
+        filtered = filtered.filter(
+          (h) =>
+            h.name.toLowerCase().includes(q) ||
+            h.location.toLowerCase().includes(q) ||
+            h.destination.toLowerCase().includes(q)
         );
       }
       return filtered;
@@ -123,60 +149,27 @@ export const api = {
 
   getHotelById: async (id) => {
     try {
-      const res = await fetch(`${API_BASE}/hotels/${id}`);
+      const res = await fetch(`${API_BASE}/hotels/${encodeURIComponent(id)}`);
+      if (res.status === 404) return null;
       if (!res.ok) throw new Error('API Error');
       const data = await res.json();
       return data.data || data;
     } catch {
-      return hotelsData.find(h => h.id === id) || null;
-    }
-  },
-
-  // Bookings
-  createBooking: async (bookingPayload) => {
-    try {
-      const res = await fetch(`${API_BASE}/bookings`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${storageService.getToken() || ''}`
-        },
-        body: JSON.stringify(bookingPayload)
-      });
-      if (!res.ok) throw new Error('Server booking error');
-      const data = await res.json();
-      storageService.saveBooking(data.booking || data);
-      return data;
-    } catch {
-      // Local Demo Fallback
-      const bookingId = generateBookingId();
-      const bookingRecord = {
-        id: bookingId,
-        bookingId: bookingId,
-        createdAt: new Date().toISOString(),
-        status: 'CONFIRMED',
-        ...bookingPayload
-      };
-      storageService.saveBooking(bookingRecord);
-      return {
-        success: true,
-        bookingId: bookingId,
-        status: 'CONFIRMED',
-        booking: bookingRecord
-      };
+      return hotelsData.find((h) => h.id === id) || null;
     }
   },
 
   // ---- Java Spring Boot booking service (via the Node server: /api/java/...) ----
-  // These never fall back to a fake success: if the booking was not saved, they throw.
+  // Never fall back to a fake success: if the booking was not saved, throw a real error.
   createJavaBooking: async (bookingPayload) => {
+    const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
     let res;
     try {
       res = await fetch(`${API_BASE}/java/bookings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify(bookingPayload),
-        signal: AbortSignal.timeout(90000) // the service may need time to wake up on Render
+        signal: AbortSignal.timeout(90000),
       });
     } catch (err) {
       throw new Error(
@@ -186,6 +179,7 @@ export const api = {
       );
     }
 
+    const elapsedMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime);
     let data = null;
     try {
       data = await res.json();
@@ -195,73 +189,91 @@ export const api = {
 
     if (!res.ok) {
       const details = Array.isArray(data?.details) && data.details.length ? ` (${data.details.join('; ')})` : '';
-      throw new Error(`${data?.message || `Booking failed (HTTP ${res.status}).`}${details}`);
+      const fallback =
+        res.status === 404
+          ? 'Booking API endpoint was not found (HTTP 404). Make sure the Node.js server is deployed and serving /api/java.'
+          : `Booking failed (HTTP ${res.status}).`;
+      throw new Error(`${data?.message || fallback}${details}`);
     }
     if (!data || !data.bookingId) {
       throw new Error('The booking service returned an unexpected response. Your booking was not confirmed.');
     }
-    return data;
+    return { ...data, _responseTimeMs: elapsedMs };
   },
 
   getJavaBooking: async (bookingId) => {
-    const res = await fetch(`${API_BASE}/java/bookings/${encodeURIComponent(bookingId)}`);
+    const res = await fetch(`${API_BASE}/java/bookings/${encodeURIComponent(bookingId)}`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(15000),
+    });
     if (!res.ok) throw new Error(res.status === 404 ? 'Booking not found.' : 'Could not load the booking.');
     return res.json();
   },
 
   getJavaUserBookings: async (userId) => {
-    const res = await fetch(`${API_BASE}/java/bookings/user/${encodeURIComponent(userId)}`);
-    if (!res.ok) throw new Error('Could not load bookings.');
+    const res = await fetch(`${API_BASE}/java/bookings/user/${encodeURIComponent(userId)}`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error(`Could not load bookings from server (HTTP ${res.status}).`);
     return res.json();
   },
 
-  getUserBookings: async (userId) => {
-    try {
-      const res = await fetch(`${API_BASE}/bookings/user/${userId}`, {
-        headers: { 'Authorization': `Bearer ${storageService.getToken() || ''}` }
-      });
-      if (!res.ok) throw new Error('API Error');
-      const data = await res.json();
-      return data.data || data;
-    } catch {
-      return storageService.getBookings();
+  // Node Bookings (kept for compatibility, never returns fake success)
+  createBooking: async (bookingPayload) => {
+    const res = await fetch(`${API_BASE}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(bookingPayload),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(data?.message || `Booking failed (HTTP ${res.status}).`);
     }
+    if (data?.booking || data?.bookingId) {
+      storageService.saveBooking(data.booking || data, bookingPayload.userId);
+    }
+    return data;
   },
 
-  // Auth
+  // Auth: NEVER silently turn a real 401/400 rejection into a fake login!
   login: async (credentials) => {
+    const email = (credentials.email || '').trim().toLowerCase();
+    const password = credentials.password || '';
     try {
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(credentials)
+        body: JSON.stringify({ email, password }),
+        signal: AbortSignal.timeout(10000),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Login failed');
-      return data;
-    } catch (err) {
-      // Demo Fallback
-      if (credentials.email === 'admin@travelora.com' && credentials.password === 'admin123') {
-        return {
-          success: true,
-          user: { id: 'usr-admin', name: 'Travelora Admin', email: credentials.email, role: 'admin', phone: '+91 98765 43210' },
-          token: 'demo-jwt-admin-token'
-        };
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await res.json();
+        if (!res.ok) {
+          return { success: false, message: data.message || 'Invalid email or password.' };
+        }
+        return data;
       }
-      // Return standard demo user
-      const name = credentials.email.split('@')[0];
-      return {
-        success: true,
-        user: {
-          id: 'usr-' + Math.floor(Math.random() * 1000),
-          name: name.charAt(0).toUpperCase() + name.slice(1),
-          email: credentials.email,
-          role: 'user',
-          phone: '+91 98765 01234'
-        },
-        token: 'demo-jwt-user-token'
-      };
+      // Static hosting returned HTML/404 instead of JSON API -> treat as offline demo fallback below
+      if (!isNetworkFailure(new TypeError('API unavailable'))) {
+        return { success: false, message: 'Authentication server is unavailable.' };
+      }
+    } catch (err) {
+      if (!isNetworkFailure(err)) {
+        return { success: false, message: err.message || 'Login failed.' };
+      }
     }
+
+    // Offline / static-host fallback: ONLY documented demo credentials are accepted.
+    const demo = DEMO_ACCOUNTS[email];
+    if (demo && demo.password === password) {
+      return { success: true, user: demo.user, token: demo.token, demoFallback: true };
+    }
+    return {
+      success: false,
+      message: 'Server unreachable. Use demo credentials (user@travelora.com / travelora123 or admin@travelora.com / admin123).',
+    };
   },
 
   register: async (userData) => {
@@ -269,24 +281,88 @@ export const api = {
       const res = await fetch(`${API_BASE}/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(userData)
+        body: JSON.stringify(userData),
+        signal: AbortSignal.timeout(10000),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Registration failed');
-      return data;
-    } catch {
-      return {
-        success: true,
-        user: {
-          id: 'usr-' + Math.floor(Math.random() * 1000),
-          name: userData.name,
-          email: userData.email,
-          phone: userData.phone || '+91 98765 00000',
-          role: 'user'
-        },
-        token: 'demo-jwt-new-user'
-      };
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await res.json();
+        if (!res.ok) {
+          return { success: false, message: data.message || 'Registration failed.' };
+        }
+        return data;
+      }
+    } catch (err) {
+      if (!isNetworkFailure(err)) {
+        return { success: false, message: err.message || 'Registration failed.' };
+      }
     }
+
+    // Offline demo fallback (clearly flagged)
+    const email = (userData.email || '').trim().toLowerCase();
+    return {
+      success: true,
+      demoFallback: true,
+      user: {
+        id: `usr-local-${email.replace(/[^a-z0-9]/g, '').slice(0, 12) || Date.now()}`,
+        name: userData.name,
+        email,
+        phone: userData.phone || '',
+        role: 'user',
+      },
+      token: 'demo-local-user-session',
+    };
+  },
+
+  updateProfile: async (updatedData) => {
+    try {
+      const res = await fetch(`${API_BASE}/auth/profile`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify(updatedData),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return data;
+      }
+      if (res.status === 400 || res.status === 401) {
+        const errData = await res.json().catch(() => ({}));
+        return { success: false, message: errData.message || 'Could not update profile.' };
+      }
+    } catch {
+      // Offline / static host: allow local profile persistence
+    }
+    return { success: true, user: updatedData, localOnly: true };
+  },
+
+  // Admin
+  getAdminStats: async () => {
+    const res = await fetch(`${API_BASE}/admin/stats`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error(`Stats unavailable (HTTP ${res.status})`);
+    return res.json();
+  },
+
+  addAdminPackage: async (pkgData) => {
+    const res = await fetch(`${API_BASE}/admin/packages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(pkgData),
+    });
+    if (!res.ok) throw new Error(`Could not save package (HTTP ${res.status})`);
+    return res.json();
+  },
+
+  deleteAdminPackage: async (id) => {
+    const res = await fetch(`${API_BASE}/admin/packages/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error(`Could not delete package (HTTP ${res.status})`);
+    return res.json();
   },
 
   // Reviews
@@ -299,5 +375,5 @@ export const api = {
     } catch {
       return reviewsData;
     }
-  }
+  },
 };

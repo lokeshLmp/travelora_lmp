@@ -1,6 +1,8 @@
 import React from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { packagesData } from '../data/packages';
+import { storageService } from '../services/storageService';
+import EmptyState from '../components/EmptyState';
 import { formatCurrency } from '../utils/formatters';
 import { useWishlist } from '../hooks/useWishlist';
 import {
@@ -25,7 +27,20 @@ export default function PackageDetails() {
   const navigate = useNavigate();
   const { isInWishlist, toggleWishlist } = useWishlist();
 
-  const pkg = packagesData.find((p) => p.id === id) || packagesData[0];
+  const allPackages = storageService.getCustomPackages() || packagesData;
+  const pkg = allPackages.find((p) => p.id === id);
+  if (!pkg) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 py-16">
+        <EmptyState
+          title="Package Not Found"
+          description="This travel package could not be found. Explore our active curated holiday packages instead."
+          actionText="Browse Packages"
+          onAction={() => navigate('/packages')}
+        />
+      </div>
+    );
+  }
   const isWishlisted = isInWishlist(pkg.id);
 
   return (
@@ -35,7 +50,7 @@ export default function PackageDetails() {
         <img
           src={pkg.image}
           alt={pkg.title}
-          className="w-full h-full object-cover object-center brightness-75"
+          className="w-full h-full object-cover object-center brightness-75" onError={(e) => { e.target.src = "https://images.unsplash.com/photo-1488646953014-85cb44e25828?auto=format&fit=crop&w=1200&q=80"; }}
         />
         <div className="absolute inset-0 bg-gradient-to-t from-primary via-primary/40 to-transparent"></div>
 
@@ -61,7 +76,7 @@ export default function PackageDetails() {
         <div className="absolute bottom-8 left-4 sm:left-8 right-4 sm:right-8 max-w-7xl mx-auto z-10 text-white space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             {pkg.badge && (
-              <span className="px-3 py-1 rounded-full bg-accent text-white text-xs font-bold shadow-xs">
+              <span className="px-3 py-1 rounded-full bg-accent text-white text-xs font-bold shadow-sm">
                 {pkg.badge}
               </span>
             )}
@@ -152,7 +167,7 @@ export default function PackageDetails() {
                 {pkg.itinerary.map((dayItem) => (
                   <div key={dayItem.day} className="relative pl-9 space-y-2">
                     {/* Step marker dot */}
-                    <div className="absolute left-0 top-0.5 w-7 h-7 rounded-full bg-secondary text-white font-bold text-xs flex items-center justify-center ring-4 ring-white shadow-xs">
+                    <div className="absolute left-0 top-0.5 w-7 h-7 rounded-full bg-secondary text-white font-bold text-xs flex items-center justify-center ring-4 ring-white shadow-sm">
                       {dayItem.day}
                     </div>
 

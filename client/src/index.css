@@ -3,8 +3,20 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    scroll-padding-top: 5.5rem;
+    overflow-x: clip;
+  }
   body {
     @apply bg-[#F7F9FC] text-[#17202A] min-h-screen flex flex-col font-sans;
+    overflow-x: clip;
+  }
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    @apply outline-none ring-2 ring-secondary/40 ring-offset-2;
   }
 }
 
@@ -19,7 +31,7 @@
     @apply inline-flex items-center justify-center font-semibold rounded-xl px-5 py-2.5 bg-accent text-white hover:bg-accent-hover transition-all duration-200 shadow-sm active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
   }
   .btn-outline {
-    @apply inline-flex items-center justify-center font-medium rounded-xl px-5 py-2.5 border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all duration-200 shadow-sm active:scale-[0.98];
+    @apply inline-flex items-center justify-center font-medium rounded-xl px-5 py-2.5 border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all duration-200 shadow-sm active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
   }
   .card-premium {
     @apply bg-white rounded-2xl border border-slate-100/80 shadow-card hover:shadow-card-hover transition-all duration-300;
@@ -31,7 +43,7 @@
 
 /* Custom smooth transitions */
 .fade-in {
-  animation: fadeIn 0.3s ease-in-out forwards;
+  animation: fadeIn 0.25s ease-out forwards;
 }
 
 @keyframes fadeIn {
@@ -45,7 +57,7 @@
   }
 }
 
-/* Print styling for booking summary receipts */
+/* Print styling for booking summary receipts & vouchers */
 @media print {
   body * {
     visibility: hidden;
@@ -58,6 +70,8 @@
     left: 0;
     top: 0;
     width: 100%;
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
   }
   .no-print {
     display: none !important;
