@@ -18,24 +18,24 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password) => {
     const res = await api.login({ email, password });
-    if (res.user) {
+    if (res.success && res.user) {
       setUser(res.user);
       storageService.setUser(res.user);
       if (res.token) storageService.setToken(res.token);
-      return { success: true, user: res.user };
+      return { success: true, user: res.user, demoFallback: Boolean(res.demoFallback) };
     }
-    return { success: false, message: res.message || 'Login failed' };
+    return { success: false, message: res.message || 'Invalid email or password.' };
   };
 
   const register = async (userData) => {
     const res = await api.register(userData);
-    if (res.user) {
+    if (res.success && res.user) {
       setUser(res.user);
       storageService.setUser(res.user);
       if (res.token) storageService.setToken(res.token);
-      return { success: true, user: res.user };
+      return { success: true, user: res.user, demoFallback: Boolean(res.demoFallback) };
     }
-    return { success: false, message: res.message || 'Registration failed' };
+    return { success: false, message: res.message || 'Registration failed.' };
   };
 
   const logout = () => {
@@ -43,10 +43,16 @@ export const AuthProvider = ({ children }) => {
     setUser(null);
   };
 
-  const updateProfile = (updatedData) => {
-    const updated = { ...user, ...updatedData };
-    setUser(updated);
-    storageService.setUser(updated);
+  const updateProfile = async (updatedData) => {
+    const merged = { ...(user || {}), ...updatedData };
+    const res = await api.updateProfile(merged);
+    if (!res.success) {
+      return res;
+    }
+    const nextUser = res.user ? { ...merged, ...res.user } : merged;
+    setUser(nextUser);
+    storageService.setUser(nextUser);
+    return { success: true, user: nextUser, localOnly: Boolean(res.localOnly) };
   };
 
   return (

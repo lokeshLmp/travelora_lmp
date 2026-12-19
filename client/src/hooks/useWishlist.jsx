@@ -1,35 +1,36 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { storageService } from '../services/storageService';
+import { useAuth } from './useAuth';
 
 const WishlistContext = createContext(null);
 
 export const WishlistProvider = ({ children }) => {
+  const { user } = useAuth();
+  const scopeId = user?.id || 'guest-user';
   const [wishlist, setWishlist] = useState([]);
 
+  // Reload wishlist whenever the active account changes so data never leaks across users.
   useEffect(() => {
-    setWishlist(storageService.getWishlist());
-  }, []);
+    setWishlist(storageService.getWishlist(scopeId));
+  }, [scopeId]);
 
   const toggleWishlist = (item) => {
-    let updated;
-    const exists = wishlist.some(i => i.id === item.id);
-    if (exists) {
-      updated = wishlist.filter(i => i.id !== item.id);
-    } else {
-      updated = [...wishlist, item];
-    }
-    setWishlist(updated);
-    storageService.setWishlist(updated);
+    setWishlist((prev) => {
+      const exists = prev.some((i) => i.id === item.id);
+      const updated = exists ? prev.filter((i) => i.id !== item.id) : [...prev, item];
+      storageService.setWishlist(updated, scopeId);
+      return updated;
+    });
   };
 
-  const isInWishlist = (id) => {
-    return wishlist.some(i => i.id === id);
-  };
+  const isInWishlist = (id) => wishlist.some((i) => i.id === id);
 
   const removeFromWishlist = (id) => {
-    const updated = wishlist.filter(i => i.id !== id);
-    setWishlist(updated);
-    storageService.setWishlist(updated);
+    setWishlist((prev) => {
+      const updated = prev.filter((i) => i.id !== id);
+      storageService.setWishlist(updated, scopeId);
+      return updated;
+    });
   };
 
   return (

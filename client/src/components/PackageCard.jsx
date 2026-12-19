@@ -12,7 +12,7 @@ export default function PackageCard({ pkg }) {
   return (
     <div className="card-premium group overflow-hidden flex flex-col h-full bg-white">
       {/* Image Container */}
-      <div className="relative aspect-16/10 overflow-hidden bg-slate-100">
+      <div className="relative aspect-[16/10] overflow-hidden bg-slate-100">
         <img
           src={pkg.image}
           alt={pkg.title}
@@ -25,7 +25,7 @@ export default function PackageCard({ pkg }) {
 
         {/* Badge (Bestseller, Top Rated, etc.) */}
         {pkg.badge && (
-          <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-accent text-white text-xs font-bold shadow-xs">
+          <span className="absolute top-3 left-3 px-3 py-1 rounded-full bg-accent text-white text-xs font-bold shadow-sm">
             {pkg.badge}
           </span>
         )}
@@ -37,7 +37,7 @@ export default function PackageCard({ pkg }) {
             e.stopPropagation();
             toggleWishlist({ ...pkg, type: 'package' });
           }}
-          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 backdrop-blur-sm flex items-center justify-center text-slate-600 hover:text-red-500 transition-colors shadow-xs"
+          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 backdrop-blur-sm flex items-center justify-center text-slate-600 hover:text-red-500 transition-colors shadow-sm"
           title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
           aria-label="Wishlist toggle"
         >
@@ -85,7 +85,7 @@ export default function PackageCard({ pkg }) {
 
         {/* Price & Booking Actions */}
         <div className="pt-2">
-          <div className="flex items-baseline justify-between mb-3">
+          <div className="flex items-end justify-between gap-2 mb-3">
             <div>
               <span className="text-[11px] text-slate-400 block font-medium">Starting per person</span>
               <div className="flex items-baseline gap-2">
@@ -99,8 +99,8 @@ export default function PackageCard({ pkg }) {
                 )}
               </div>
             </div>
-            <span className="text-[11px] text-emerald-600 font-semibold bg-emerald-50 px-2 py-0.5 rounded">
-              Taxes calculated at checkout
+            <span className="text-[10px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded whitespace-nowrap shrink-0">
+              + 12% GST
             </span>
           </div>
 

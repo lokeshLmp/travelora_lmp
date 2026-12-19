@@ -39,8 +39,7 @@ public record BookingRequest(
         @Max(value = 50, message = "travellersCount must not be more than 50")
         int travellersCount,
 
-        @Valid
-        List<Traveller> travellersList,
+        List<@Valid Traveller> travellersList,
 
         String roomTierName,
 

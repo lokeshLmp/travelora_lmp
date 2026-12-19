@@ -15,19 +15,27 @@ const javaBaseUrl = () =>
   (process.env.JAVA_BOOKING_SERVICE_URL || 'http://localhost:8081').replace(/\/+$/, '');
 
 async function forward(res, javaPath, options = {}) {
+  const startedAt = Date.now();
   try {
     const upstream = await fetch(`${javaBaseUrl()}${javaPath}`, {
       ...options,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const body = await upstream.text();
+    const elapsedMs = Date.now() - startedAt;
+    // Log only method/path/status/latency — never response bodies (which contain passenger PII) or URLs.
+    console.log(`[Java Proxy] ${options.method || 'GET'} ${javaPath} -> ${upstream.status} (${elapsedMs}ms)`);
+    res.set('X-Booking-Upstream-Ms', String(elapsedMs));
     res.status(upstream.status);
     res.type(upstream.headers.get('content-type') || 'application/json');
     return res.send(body);
   } catch (err) {
+    const elapsedMs = Date.now() - startedAt;
     const timedOut = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
-    // Log only the error type: never the URL, which could be configured with credentials.
-    console.error('[Travelora] Java booking service call failed:', err && ((err.cause && err.cause.code) || err.code || err.name));
+    console.error(
+      `[Java Proxy] ${options.method || 'GET'} ${javaPath} failed (${elapsedMs}ms):`,
+      err && ((err.cause && err.cause.code) || err.code || err.name)
+    );
     return res.status(timedOut ? 504 : 502).json({
       success: false,
       message: timedOut
@@ -37,7 +45,6 @@ async function forward(res, javaPath, options = {}) {
   }
 }
 
-// Create a booking
 router.post('/bookings', (req, res) =>
   forward(res, '/api/java/bookings', {
     method: 'POST',
@@ -46,17 +53,14 @@ router.post('/bookings', (req, res) =>
   })
 );
 
-// All bookings of one user (declared before '/bookings/:bookingId')
 router.get('/bookings/user/:userId', (req, res) =>
   forward(res, `/api/java/bookings/user/${encodeURIComponent(req.params.userId)}`)
 );
 
-// One booking by booking ID
 router.get('/bookings/:bookingId', (req, res) =>
   forward(res, `/api/java/bookings/${encodeURIComponent(req.params.bookingId)}`)
 );
 
-// Health checks of the Java service (useful for demos and deployment checks)
 router.get('/health', (req, res) => forward(res, '/api/java/health'));
 router.get('/health/db', (req, res) => forward(res, '/api/java/health/db'));
 

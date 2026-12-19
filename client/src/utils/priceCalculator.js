@@ -1,26 +1,42 @@
-// Dynamic Price Calculator
+// Authoritative Frontend Price Calculator (mirrors backend validation rules)
+
+export const INSURANCE_PER_PERSON = 499;
+export const GST_RATE = 0.12;
+export const SERVICE_FEE = 350;
+
+export const PROMO_CODES = {
+  WELCOME500: { amount: 500, label: 'Welcome discount (₹500 off)' },
+  TRAVEL500: { amount: 500, label: 'Travelora saver (₹500 off)' },
+  EXPLORE500: { amount: 500, label: 'Explore discount (₹500 off)' },
+  TRAVEL1000: { amount: 1000, label: 'Super Deal (₹1,000 off)' },
+  FIRST1000: { amount: 1000, label: 'First trip offer (₹1,000 off)' },
+};
 
 export const calculateBookingPrice = ({
   basePrice = 0,
   travellerCount = 1,
-  roomUpgrade = 0, // e.g. standard=0, premium=2500, luxury=5000
+  roomUpgrade = 0,
   appliedDiscount = 0,
   insuranceSelected = false,
 }) => {
-  const baseSubtotal = Number(basePrice) * Number(travellerCount);
-  const roomCost = Number(roomUpgrade) * Number(travellerCount);
-  const insuranceCost = insuranceSelected ? 499 * Number(travellerCount) : 0;
-  
+  const safeBase = Math.max(0, Number(basePrice) || 0);
+  const safeCount = Math.max(1, Math.floor(Number(travellerCount) || 1));
+  const safeUpgrade = Math.max(0, Number(roomUpgrade) || 0);
+
+  const baseSubtotal = Math.round(safeBase * safeCount);
+  const roomCost = Math.round(safeUpgrade * safeCount);
+  const insuranceCost = insuranceSelected ? INSURANCE_PER_PERSON * safeCount : 0;
+
   const subtotal = baseSubtotal + roomCost + insuranceCost;
-  const taxes = Math.round(subtotal * 0.12); // 12% GST
-  const serviceFee = 350; // standard travel platform convenience fee
-  const discount = Math.min(Number(appliedDiscount), subtotal);
-  
+  const taxes = Math.round(subtotal * GST_RATE);
+  const serviceFee = SERVICE_FEE;
+  const discount = Math.max(0, Math.min(Math.round(Number(appliedDiscount) || 0), subtotal));
+
   const total = Math.max(0, subtotal + taxes + serviceFee - discount);
 
   return {
-    basePrice: Number(basePrice),
-    travellerCount: Number(travellerCount),
+    basePrice: safeBase,
+    travellerCount: safeCount,
     baseSubtotal,
     roomCost,
     insuranceCost,
@@ -28,6 +44,6 @@ export const calculateBookingPrice = ({
     taxes,
     serviceFee,
     discount,
-    total
+    total,
   };
 };

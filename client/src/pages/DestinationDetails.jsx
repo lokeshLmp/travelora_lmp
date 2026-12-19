@@ -7,13 +7,14 @@ import { reviewsData } from '../data/reviews';
 import PackageCard from '../components/PackageCard';
 import HotelCard from '../components/HotelCard';
 import ReviewCard from '../components/ReviewCard';
+import EmptyState from '../components/EmptyState';
 import { formatCurrency } from '../utils/formatters';
 import { useWishlist } from '../hooks/useWishlist';
 import {
   Star,
   MapPin,
   Calendar,
-  DollarSign,
+  IndianRupee,
   CheckCircle2,
   Sparkles,
   ArrowLeft,
@@ -28,7 +29,19 @@ export default function DestinationDetails() {
   const navigate = useNavigate();
   const { isInWishlist, toggleWishlist } = useWishlist();
 
-  const destination = destinationsData.find((d) => d.id === id) || destinationsData[0];
+  const destination = destinationsData.find((d) => d.id === id);
+  if (!destination) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 py-16">
+        <EmptyState
+          title="Destination Not Found"
+          description="We could not find the destination you were looking for. It may have been moved or removed."
+          actionText="Browse All Destinations"
+          onAction={() => navigate('/destinations')}
+        />
+      </div>
+    );
+  }
   const isWishlisted = isInWishlist(destination.id);
 
   // Recommended packages and hotels for this destination
@@ -46,7 +59,7 @@ export default function DestinationDetails() {
         <img
           src={destination.image}
           alt={destination.name}
-          className="w-full h-full object-cover object-center brightness-75"
+          className="w-full h-full object-cover object-center brightness-75" onError={(e) => { e.target.src = "https://images.unsplash.com/photo-1488646953014-85cb44e25828?auto=format&fit=crop&w=1200&q=80"; }}
         />
         <div className="absolute inset-0 bg-gradient-to-t from-primary via-primary/40 to-transparent"></div>
 
@@ -71,7 +84,7 @@ export default function DestinationDetails() {
         {/* Hero Title and Info */}
         <div className="absolute bottom-8 left-4 sm:left-8 right-4 sm:right-8 max-w-7xl mx-auto z-10 text-white space-y-2">
           <div className="flex items-center gap-2">
-            <span className="px-3 py-1 rounded-full bg-secondary text-white text-xs font-bold shadow-xs">
+            <span className="px-3 py-1 rounded-full bg-secondary text-white text-xs font-bold shadow-sm">
               {destination.category}
             </span>
             <div className="flex items-center gap-1 bg-black/40 backdrop-blur-md px-2.5 py-1 rounded-full text-xs font-semibold">
@@ -110,7 +123,7 @@ export default function DestinationDetails() {
 
           <div className="card-premium p-5 flex items-center gap-4 bg-white">
             <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-              <DollarSign className="w-6 h-6" />
+              <IndianRupee className="w-6 h-6" />
             </div>
             <div>
               <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Estimated Budget</span>
