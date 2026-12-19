@@ -2,11 +2,17 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'travelora_super_secret_jwt_key_2026';
+const configuredSecret = (process.env.JWT_SECRET || '').trim();
+const isProduction = process.env.NODE_ENV === 'production';
 
-if (!process.env.JWT_SECRET && process.env.NODE_ENV === 'production') {
-  console.warn('[Travelora Security] WARNING: JWT_SECRET is not set in production environment.');
+if (isProduction && !configuredSecret) {
+  throw new Error(
+    '[Travelora Security] FATAL: JWT_SECRET environment variable must be set when NODE_ENV=production.'
+  );
 }
+
+// Local development / test fallback only (never reachable in production).
+const JWT_SECRET = configuredSecret || 'travelora_local_dev_only_jwt_secret';
 
 const protect = async (req, res, next) => {
   const header = req.headers.authorization || '';

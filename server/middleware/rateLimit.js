@@ -1,4 +1,6 @@
 // Lightweight zero-dependency sliding-window rate limiter per IP.
+// Relies on Express's validated req.ip (configured via app.set('trust proxy', 1)),
+// never raw client-spoofable X-Forwarded-For headers.
 function createRateLimiter({ windowMs = 15 * 60 * 1000, max = 30, message = 'Too many requests. Please try again later.' } = {}) {
   const hits = new Map();
 
@@ -14,7 +16,7 @@ function createRateLimiter({ windowMs = 15 * 60 * 1000, max = 30, message = 'Too
   if (timer.unref) timer.unref();
 
   return (req, res, next) => {
-    const ip = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+    const ip = req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
     const now = Date.now();
     const cutoff = now - windowMs;
     const recent = (hits.get(ip) || []).filter((ts) => ts > cutoff);

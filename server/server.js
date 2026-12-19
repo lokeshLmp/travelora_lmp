@@ -27,17 +27,27 @@ const MONGO_URI =
   process.env.MONGO_URI ||
   'mongodb://127.0.0.1:27017/travelora';
 
-// Respect CORS_ALLOWED_ORIGINS when provided (comma-separated); default open for local/demo use.
+// Respect CORS_ALLOWED_ORIGINS (comma-separated). Never allow wildcard CORS in production.
 const allowedOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
   .split(',')
   .map((o) => o.trim())
-  .filter(Boolean);
+  .filter((o) => Boolean(o) && o !== '*');
+const isProduction = process.env.NODE_ENV === 'production';
+
+if (isProduction && allowedOrigins.length === 0) {
+  console.warn('[Travelora Security] CORS_ALLOWED_ORIGINS is not set in production; cross-origin requests are restricted to same-origin only.');
+}
 
 app.use(
   cors({
-    origin: allowedOrigins.length > 0 && !allowedOrigins.includes('*')
-      ? (origin, cb) => (!origin || allowedOrigins.includes(origin) ? cb(null, true) : cb(new Error('Origin not allowed by CORS')))
-      : true,
+    origin: allowedOrigins.length > 0
+      ? (origin, cb) => {
+          if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+          const err = new Error('Origin not allowed by CORS');
+          err.status = 403;
+          return cb(err);
+        }
+      : (isProduction ? false : true),
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
     exposedHeaders: ['X-Booking-Upstream-Ms'],
