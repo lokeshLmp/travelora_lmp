@@ -2,7 +2,8 @@ const mongoose = require('mongoose');
 
 const BookingSchema = new mongoose.Schema({
   bookingId: { type: String, required: true, unique: true },
-  userId: { type: String, default: 'guest-user' },
+  userId: { type: String, default: 'guest-user', index: true },
+  clientRequestId: { type: String, sparse: true, unique: true },
   packageId: { type: String, required: true },
   packageName: { type: String, required: true },
   destination: { type: String, required: true },
@@ -34,6 +35,7 @@ const BookingSchema = new mongoose.Schema({
     total: { type: Number, required: true }
   },
   paymentMethod: { type: String, default: 'upi' },
+  paymentStatus: { type: String, default: 'SIMULATED_CONFIRMED' },
   status: { type: String, enum: ['CONFIRMED', 'UPCOMING', 'COMPLETED', 'CANCELLED'], default: 'CONFIRMED' },
   createdAt: { type: Date, default: Date.now }
 });

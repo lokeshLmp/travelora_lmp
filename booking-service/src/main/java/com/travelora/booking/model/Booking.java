@@ -32,6 +32,8 @@ public class Booking {
     private Pricing pricing;
 
     private String paymentMethod;
+    private String paymentStatus;
+    private String clientRequestId;
     private String status;
 
     private Instant createdAt;
@@ -171,6 +173,22 @@ public class Booking {
         this.status = status;
     }
 
+
+    public String getPaymentStatus() {
+        return paymentStatus;
+    }
+
+    public void setPaymentStatus(String paymentStatus) {
+        this.paymentStatus = paymentStatus;
+    }
+
+    public String getClientRequestId() {
+        return clientRequestId;
+    }
+
+    public void setClientRequestId(String clientRequestId) {
+        this.clientRequestId = clientRequestId;
+    }
 
     public Instant getCreatedAt() {
         return createdAt;

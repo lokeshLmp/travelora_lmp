@@ -4,16 +4,51 @@ import { api } from '../services/api';
 
 const AuthContext = createContext(null);
 
+function isLocalSessionToken(token) {
+  return typeof token === 'string' && token.startsWith('demo-local-');
+}
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [isLocalSession, setIsLocalSession] = useState(false);
 
   useEffect(() => {
+    let active = true;
     const savedUser = storageService.getUser();
+    const token = storageService.getToken();
+
     if (savedUser) {
       setUser(savedUser);
+      setIsLocalSession(isLocalSessionToken(token));
     }
-    setLoading(false);
+
+    if (savedUser && token && !isLocalSessionToken(token)) {
+      api
+        .getMe()
+        .then((res) => {
+          if (!active) return;
+          if (res?.unauthorized) {
+            storageService.removeUser();
+            setUser(null);
+            setIsLocalSession(false);
+          } else if (res?.success && res.user) {
+            setUser(res.user);
+            storageService.setUser(res.user);
+            setIsLocalSession(false);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    } else {
+      setLoading(false);
+    }
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const login = async (email, password) => {
@@ -22,6 +57,7 @@ export const AuthProvider = ({ children }) => {
       setUser(res.user);
       storageService.setUser(res.user);
       if (res.token) storageService.setToken(res.token);
+      setIsLocalSession(Boolean(res.demoFallback || isLocalSessionToken(res.token)));
       return { success: true, user: res.user, demoFallback: Boolean(res.demoFallback) };
     }
     return { success: false, message: res.message || 'Invalid email or password.' };
@@ -33,6 +69,7 @@ export const AuthProvider = ({ children }) => {
       setUser(res.user);
       storageService.setUser(res.user);
       if (res.token) storageService.setToken(res.token);
+      setIsLocalSession(Boolean(res.demoFallback || isLocalSessionToken(res.token)));
       return { success: true, user: res.user, demoFallback: Boolean(res.demoFallback) };
     }
     return { success: false, message: res.message || 'Registration failed.' };
@@ -41,14 +78,13 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     storageService.removeUser();
     setUser(null);
+    setIsLocalSession(false);
   };
 
   const updateProfile = async (updatedData) => {
     const merged = { ...(user || {}), ...updatedData };
     const res = await api.updateProfile(merged);
-    if (!res.success) {
-      return res;
-    }
+    if (!res.success) return res;
     const nextUser = res.user ? { ...merged, ...res.user } : merged;
     setUser(nextUser);
     storageService.setUser(nextUser);
@@ -56,7 +92,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, updateProfile }}>
+    <AuthContext.Provider value={{ user, loading, isLocalSession, login, register, logout, updateProfile }}>
       {children}
     </AuthContext.Provider>
   );

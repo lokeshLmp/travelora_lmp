@@ -9,7 +9,7 @@ exports.register = async (req, res) => {
   try {
     const { name, email, phone, password } = req.body || {};
     const cleanEmail = String(email || '').trim().toLowerCase();
-    if (!name || !cleanEmail || !password || String(password).length < 6) {
+    if (!name || String(name).trim().length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || !password || String(password).length < 6) {
       return res.status(400).json({
         success: false,
         message: 'Name, valid email, and password (minimum 6 characters) are required.',
@@ -26,21 +26,22 @@ exports.register = async (req, res) => {
         email: cleanEmail,
         phone: String(phone || '').trim(),
         password: String(password),
+        role: 'user', // Never allow client to self-assign admin role
       });
       return res.status(201).json({
         success: true,
-        user: { id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role },
+        user: { id: String(user._id), name: user.name, email: user.email, phone: user.phone, role: user.role },
         token: generateToken({ id: String(user._id), role: user.role }),
       });
     }
 
-    // Academic Demo Mode when MongoDB is not connected
     const demoUser = {
       id: `usr-${Date.now()}`,
       name: String(name).trim(),
       email: cleanEmail,
       phone: String(phone || '').trim(),
       role: 'user',
+      isDemo: true,
     };
     return res.status(201).json({
       success: true,
@@ -61,18 +62,19 @@ exports.login = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Please provide email and password.' });
     }
 
+    // 1. Real MongoDB user takes priority
     if (mongoose.connection.readyState === 1) {
       const user = await User.findOne({ email: cleanEmail });
       if (user && (await user.matchPassword(String(password)))) {
         return res.json({
           success: true,
-          user: { id: user._id, name: user.name, email: user.email, phone: user.phone, role: user.role },
+          user: { id: String(user._id), name: user.name, email: user.email, phone: user.phone, role: user.role },
           token: generateToken({ id: String(user._id), role: user.role }),
         });
       }
     }
 
-    // Documented academic demo accounts (issued properly signed JWTs)
+    // 2. Documented academic demo accounts (issued cryptographically signed JWTs)
     if (cleanEmail === 'admin@travelora.com' && password === 'admin123') {
       const adminUser = {
         id: 'usr-admin',
@@ -80,6 +82,7 @@ exports.login = async (req, res) => {
         email: cleanEmail,
         role: 'admin',
         phone: '+91 98765 43210',
+        isDemo: true,
       };
       return res.json({
         success: true,
@@ -95,6 +98,7 @@ exports.login = async (req, res) => {
         email: cleanEmail,
         role: 'user',
         phone: '+91 98765 01234',
+        isDemo: true,
       };
       return res.json({
         success: true,
@@ -110,6 +114,21 @@ exports.login = async (req, res) => {
   }
 };
 
+exports.getMe = async (req, res) => {
+  return res.json({
+    success: true,
+    user: {
+      id: req.userId,
+      name: req.user.name,
+      email: req.user.email,
+      phone: req.user.phone || '',
+      role: req.user.role || 'user',
+      isDemo: Boolean(req.user.isDemo),
+      preferences: req.user.preferences || undefined,
+    },
+  });
+};
+
 exports.updateProfile = async (req, res) => {
   try {
     const { name, phone, preferences } = req.body || {};
@@ -123,7 +142,13 @@ exports.updateProfile = async (req, res) => {
       if (updated) {
         return res.json({
           success: true,
-          user: { id: updated._id, name: updated.name, email: updated.email, phone: updated.phone, role: updated.role },
+          user: {
+            id: String(updated._id),
+            name: updated.name,
+            email: updated.email,
+            phone: updated.phone,
+            role: updated.role,
+          },
         });
       }
     }
@@ -132,11 +157,12 @@ exports.updateProfile = async (req, res) => {
       success: true,
       localOnly: true,
       user: {
-        id: req.user.id,
+        id: req.userId,
         name: updates.name || req.user.name,
         email: req.user.email,
         phone: updates.phone !== undefined ? updates.phone : req.user.phone,
         role: req.user.role,
+        isDemo: Boolean(req.user.isDemo),
       },
     });
   } catch (error) {

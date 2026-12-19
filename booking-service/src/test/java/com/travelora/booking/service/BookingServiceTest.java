@@ -74,14 +74,41 @@ class BookingServiceTest {
     }
 
     @Test
+    void createBookingSetsSimulatedConfirmedPaymentStatus() {
+        Booking saved = service.createBooking(validRequest(LocalDate.now().plusDays(10).toString()));
+        assertThat(saved.getPaymentStatus()).isEqualTo("SIMULATED_CONFIRMED");
+    }
+
+    @Test
+    void createBookingReturnsExistingRecordForDuplicateClientRequestId() {
+        Booking existing = new Booking();
+        existing.setBookingId("TRV-2026-55555");
+        existing.setStatus("CONFIRMED");
+        existing.setPaymentStatus("SIMULATED_CONFIRMED");
+        when(repository.findByClientRequestId("req-abc-123")).thenReturn(Optional.of(existing));
+
+        Pricing pricing = new Pricing();
+        pricing.setTotal(29998);
+        BookingRequest req = new BookingRequest("u1", "p1", "Goa Escape", "Goa", "4D/3N",
+                LocalDate.now().plusDays(10).toString(), 2, List.of(), "Standard", contact(), pricing, "upi", "req-abc-123");
+
+        Booking result = service.createBooking(req);
+        assertThat(result.getBookingId()).isEqualTo("TRV-2026-55555");
+        verify(repository, times(0)).save(any(Booking.class));
+    }
+
+    @Test
     void createBookingRetriesWhenBookingIdAlreadyExists() {
-        when(repository.existsByBookingId(anyString())).thenReturn(true, true, false);
+        when(repository.save(any(Booking.class)))
+                .thenThrow(new DuplicateKeyException("dup"))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(repository.existsByBookingId(anyString())).thenReturn(true, false);
 
         Booking saved = service.createBooking(validRequest(LocalDate.now().plusDays(10).toString()));
 
         assertThat(saved.getBookingId()).isNotNull();
-        verify(repository, times(3)).existsByBookingId(anyString());
-        verify(repository, times(1)).save(any(Booking.class));
+        verify(repository, times(2)).existsByBookingId(anyString());
+        verify(repository, times(2)).save(any(Booking.class));
     }
 
     @Test

@@ -20,7 +20,7 @@ import {
 
 export default function MyTrips() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, isLocalSession } = useAuth();
   const activeUserId = user?.id || 'guest-user';
 
   const [bookings, setBookings] = useState([]);
@@ -36,22 +36,35 @@ export default function MyTrips() {
     const localBookings = storageService.getBookings(activeUserId);
     setBookings(localBookings);
 
+    // Anonymous or static-site demo sessions cannot query protected server records.
+    if (!user || isLocalSession) {
+      setSyncWarning(
+        !user
+          ? 'Sign in to view your synced bookings across devices. Showing guest bookings saved on this browser.'
+          : 'You are using a local demo session. Connect to the live API to sync server bookings.'
+      );
+      setLoading(false);
+      return;
+    }
+
     try {
       const remote = await api.getJavaUserBookings(activeUserId);
       if (Array.isArray(remote)) {
         const merged = storageService.mergeBookings(remote, activeUserId);
         setBookings(merged);
       }
-    } catch {
-      if (localBookings.length > 0) {
+    } catch (err) {
+      if (err?.status === 401) {
+        setSyncWarning('Your session expired. Please sign in again to sync your server bookings.');
+      } else if (localBookings.length > 0) {
         setSyncWarning('Showing bookings saved on this device (live booking service is currently unreachable).');
       } else {
-        setSyncWarning('Could not reach the live booking service. Bookings made while connected will appear here.');
+        setSyncWarning(err?.message || 'Could not reach the live booking service. Bookings made while connected will appear here.');
       }
     } finally {
       setLoading(false);
     }
-  }, [activeUserId]);
+  }, [activeUserId, user, isLocalSession]);
 
   useEffect(() => {
     loadBookings();
@@ -281,7 +294,7 @@ export default function MyTrips() {
                 <div><span className="text-slate-400 block">Travel Date</span><strong>{formatDate(voucherBooking.travelDate)}</strong></div>
                 <div><span className="text-slate-400 block">Travellers</span><strong>{voucherBooking.travellersCount || 1} Guests</strong></div>
                 <div><span className="text-slate-400 block">Room Tier</span><strong>{voucherBooking.roomTierName || 'Standard Deluxe Room'}</strong></div>
-                <div><span className="text-slate-400 block">Payment Method</span><strong className="uppercase">{voucherBooking.paymentMethod || 'upi'} (Simulated)</strong></div>
+                <div><span className="text-slate-400 block">Payment Status</span><strong className="uppercase">{voucherBooking.paymentMethod || 'upi'} · {voucherBooking.paymentStatus || 'SIMULATED_CONFIRMED'}</strong></div>
               </div>
 
               <div className="pt-3 border-t border-slate-100 text-xs space-y-1">

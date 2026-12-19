@@ -15,11 +15,9 @@ import java.util.List;
 /**
  * The JSON body accepted by POST /api/java/bookings.
  *
- * It contains ONLY the fields a client is allowed to send. Server-controlled
- * fields (id, bookingId, status, createdAt) are deliberately absent, so a client
- * can never choose its own booking ID or overwrite an existing booking.
- * Unknown JSON properties (for example the "createdAt" that the React page
- * sends) are ignored.
+ * Contains ONLY client-supplied fields. Server-controlled fields
+ * (id, bookingId, status, paymentStatus, createdAt) are deliberately absent.
+ * clientRequestId is an optional idempotency key preventing duplicate bookings.
  */
 public record BookingRequest(
         String userId,
@@ -51,6 +49,26 @@ public record BookingRequest(
         @Valid
         Pricing pricing,
 
-        String paymentMethod
+        String paymentMethod,
+
+        String clientRequestId
 ) {
+    /** Backwards-compatible constructor without idempotency key. */
+    public BookingRequest(
+            String userId,
+            String packageId,
+            String packageName,
+            String destination,
+            String duration,
+            String travelDate,
+            int travellersCount,
+            List<Traveller> travellersList,
+            String roomTierName,
+            Contact contact,
+            Pricing pricing,
+            String paymentMethod
+    ) {
+        this(userId, packageId, packageName, destination, duration, travelDate,
+                travellersCount, travellersList, roomTierName, contact, pricing, paymentMethod, null);
+    }
 }

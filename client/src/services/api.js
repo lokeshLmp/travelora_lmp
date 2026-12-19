@@ -159,17 +159,32 @@ export const api = {
     }
   },
 
+  // Fire-and-forget wake-up ping so Render's free Java service starts booting
+  // while the user completes Steps 1-4 of checkout (throttled per tab).
+  warmUpBookingService: () => {
+    try {
+      const last = Number(sessionStorage.getItem('travelora_java_warmup_ts') || 0);
+      if (Date.now() - last < 4 * 60 * 1000) return;
+      sessionStorage.setItem('travelora_java_warmup_ts', String(Date.now()));
+      fetch(`${API_BASE}/java/health`, { signal: AbortSignal.timeout(15000) }).catch(() => {});
+    } catch {}
+  },
+
   // ---- Java Spring Boot booking service (via the Node server: /api/java/...) ----
   // Never fall back to a fake success: if the booking was not saved, throw a real error.
   createJavaBooking: async (bookingPayload) => {
     const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
     let res;
     try {
+      const headers = { 'Content-Type': 'application/json', ...authHeaders() };
+      if (bookingPayload?.clientRequestId) {
+        headers['Idempotency-Key'] = String(bookingPayload.clientRequestId);
+      }
       res = await fetch(`${API_BASE}/java/bookings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        headers,
         body: JSON.stringify(bookingPayload),
-        signal: AbortSignal.timeout(90000),
+        signal: AbortSignal.timeout(65000),
       });
     } catch (err) {
       throw new Error(
@@ -213,9 +228,14 @@ export const api = {
   getJavaUserBookings: async (userId) => {
     const res = await fetch(`${API_BASE}/java/bookings/user/${encodeURIComponent(userId)}`, {
       headers: authHeaders(),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(25000),
     });
-    if (!res.ok) throw new Error(`Could not load bookings from server (HTTP ${res.status}).`);
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      const err = new Error(data?.message || `Could not load bookings from server (HTTP ${res.status}).`);
+      err.status = res.status;
+      throw err;
+    }
     return res.json();
   },
 
@@ -336,6 +356,18 @@ export const api = {
     return { success: true, user: updatedData, localOnly: true };
   },
 
+  getMe: async () => {
+    const res = await fetch(`${API_BASE}/auth/me`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(8000),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) return { unreachable: true };
+    if (res.status === 401) return { unauthorized: true };
+    if (!res.ok) return { unreachable: true };
+    return res.json();
+  },
+
   // Admin
   getAdminStats: async () => {
     const res = await fetch(`${API_BASE}/admin/stats`, {
@@ -353,6 +385,52 @@ export const api = {
       body: JSON.stringify(pkgData),
     });
     if (!res.ok) throw new Error(`Could not save package (HTTP ${res.status})`);
+    return res.json();
+  },
+
+  getAdminUsers: async (params = {}) => {
+    const query = new URLSearchParams(params).toString();
+    const res = await fetch(`${API_BASE}/admin/users${query ? `?${query}` : ''}`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const e = new Error(err.message || `Users unavailable (HTTP ${res.status})`);
+      e.status = res.status;
+      throw e;
+    }
+    return res.json();
+  },
+
+  getAdminBookings: async (params = {}) => {
+    const query = new URLSearchParams(params).toString();
+    const res = await fetch(`${API_BASE}/admin/bookings${query ? `?${query}` : ''}`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const e = new Error(err.message || `Bookings unavailable (HTTP ${res.status})`);
+      e.status = res.status;
+      throw e;
+    }
+    return res.json();
+  },
+
+  updateAdminBookingStatus: async (bookingId, status) => {
+    const res = await fetch(`${API_BASE}/admin/bookings/${encodeURIComponent(bookingId)}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ status }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const e = new Error(err.message || `Could not update status (HTTP ${res.status})`);
+      e.status = res.status;
+      throw e;
+    }
     return res.json();
   },
 
