@@ -78,6 +78,7 @@ exports.createBooking = async (req, res) => {
     if (mongoose.connection.readyState !== 1) {
       return res.status(503).json({
         success: false,
+        code: 'DATABASE_UNAVAILABLE',
         message: 'The booking database is not currently connected. Your booking was not persisted.',
       });
     }
@@ -168,7 +169,34 @@ exports.createBooking = async (req, res) => {
       booking: created,
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Could not save booking.' });
+    if (error && error.code === 11000) {
+      const idempKey = typeof req.body?.clientRequestId === 'string' && req.body.clientRequestId.trim()
+        ? req.body.clientRequestId.trim().slice(0, 128)
+        : undefined;
+      if (idempKey) {
+        const existing = await Booking.findOne({ clientRequestId: idempKey }).catch(() => null);
+        if (existing) {
+          return res.status(200).json({
+            success: true,
+            idempotentReplay: true,
+            bookingId: existing.bookingId,
+            status: existing.status,
+            booking: existing,
+          });
+        }
+      }
+      return res.status(409).json({
+        success: false,
+        code: 'DUPLICATE_BOOKING',
+        message: 'A duplicate booking request was detected. Please check My Trips before retrying.',
+      });
+    }
+    console.error('[Travelora Booking] createBooking error:', error && (error.name || 'Error'));
+    return res.status(500).json({
+      success: false,
+      code: 'SERVER_ERROR',
+      message: 'Could not save booking.',
+    });
   }
 };
 

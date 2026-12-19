@@ -54,7 +54,7 @@ export default function Booking() {
   const dateParam = searchParams.get('date');
   const travellersParam = searchParams.get('travellers');
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, isLocalSession } = useAuth();
   const today = getTodayLocalISO();
 
   const allPackages = storageService.getCustomPackages() || packagesData;
@@ -157,6 +157,7 @@ export default function Booking() {
   // Errors & Submission Status
   const [stepError, setStepError] = useState('');
   const [bookingError, setBookingError] = useState('');
+  const [bookingErrorCode, setBookingErrorCode] = useState('');
   const [createdBooking, setCreatedBooking] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -287,11 +288,13 @@ export default function Booking() {
     const paymentErr = validateStep5();
     if (paymentErr) {
       setBookingError(paymentErr);
+      setBookingErrorCode('INVALID_PAYMENT');
       return;
     }
 
     submitLockRef.current = true;
     setBookingError('');
+    setBookingErrorCode('');
     setIsProcessing(true);
     setCurrentStep(6);
 
@@ -345,6 +348,7 @@ export default function Booking() {
       } catch {}
     } catch (err) {
       setBookingError(err?.message || 'Booking could not be confirmed. Please try again.');
+      setBookingErrorCode(err?.code || '');
       setCurrentStep(5);
     } finally {
       setIsProcessing(false);
@@ -891,7 +895,7 @@ export default function Booking() {
                       <button
                         key={m.id}
                         type="button"
-                        onClick={() => { setPaymentMethod(m.id); setBookingError(''); }}
+                        onClick={() => { setPaymentMethod(m.id); setBookingError(''); setBookingErrorCode(''); }}
                         className={`p-3.5 rounded-xl border-2 flex sm:flex-col items-center justify-center gap-2 sm:gap-1.5 text-xs font-bold transition-all ${
                           isSelected
                             ? 'border-secondary bg-secondary-light/40 text-secondary'
@@ -988,10 +992,36 @@ export default function Booking() {
                   </div>
                 )}
 
+                {isLocalSession && (
+                  <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <span>
+                      You are signed in with an offline demo session. Sign in again against the live API so this booking links to your account in My Trips.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/login')}
+                      className="text-xs font-bold text-amber-900 underline shrink-0 self-start sm:self-auto"
+                    >
+                      Sign In
+                    </button>
+                  </div>
+                )}
+
                 {bookingError && (
-                  <div role="alert" className="p-4 rounded-2xl bg-red-50 border border-red-200 text-xs sm:text-sm font-semibold text-red-700 flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{bookingError}</span>
+                  <div role="alert" className="p-4 rounded-2xl bg-red-50 border border-red-200 text-xs sm:text-sm font-semibold text-red-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{bookingError}</span>
+                    </div>
+                    {bookingErrorCode === 'AUTH_INVALID' && (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/login')}
+                        className="btn-outline !py-1.5 !px-3 text-xs font-bold !text-red-700 !border-red-300 hover:!bg-red-100 shrink-0 self-start sm:self-auto"
+                      >
+                        Sign In Again
+                      </button>
+                    )}
                   </div>
                 )}
 
