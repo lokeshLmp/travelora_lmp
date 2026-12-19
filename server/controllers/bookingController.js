@@ -72,7 +72,32 @@ exports.createBooking = async (req, res) => {
       pricing,
       paymentMethod,
       userId,
+      clientRequestId,
     } = req.body || {};
+
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({
+        success: false,
+        message: 'The booking database is not currently connected. Your booking was not persisted.',
+      });
+    }
+
+    const idempKey = typeof clientRequestId === 'string' && clientRequestId.trim()
+      ? clientRequestId.trim().slice(0, 128)
+      : undefined;
+
+    if (idempKey) {
+      const existing = await Booking.findOne({ clientRequestId: idempKey });
+      if (existing) {
+        return res.status(200).json({
+          success: true,
+          idempotentReplay: true,
+          bookingId: existing.bookingId,
+          status: existing.status,
+          booking: existing,
+        });
+      }
+    }
 
     const count = Number(travellersCount);
     if (!destination || !travelDate || !Number.isInteger(count) || count < 1 || count > 50) {
@@ -108,9 +133,12 @@ exports.createBooking = async (req, res) => {
       return res.status(400).json({ success: false, message: pricingResult.error });
     }
 
+    const resolvedUserId = req.userId || userId || 'guest-user';
+
     const bookingData = {
       bookingId: generateBookingId(),
-      userId: userId || 'guest-user',
+      userId: String(resolvedUserId),
+      ...(idempKey ? { clientRequestId: idempKey } : {}),
       packageId: packageId || 'custom-pkg',
       packageName: packageName || 'Custom Travel Package',
       destination: String(destination).trim(),
@@ -127,16 +155,10 @@ exports.createBooking = async (req, res) => {
       },
       pricing: pricingResult.pricing,
       paymentMethod: method,
+      paymentStatus: 'SIMULATED_CONFIRMED',
       status: 'CONFIRMED',
       createdAt: new Date(),
     };
-
-    if (mongoose.connection.readyState !== 1) {
-      return res.status(503).json({
-        success: false,
-        message: 'The booking database is not currently connected. Your booking was not persisted.',
-      });
-    }
 
     const created = await Booking.create(bookingData);
     return res.status(201).json({
@@ -160,6 +182,10 @@ exports.getBookingById = async (req, res) => {
     if (!booking) {
       return res.status(404).json({ success: false, message: 'Booking not found.' });
     }
+    // Enforce ownership: only the booking owner or an admin may view private booking details.
+    if (req.user.role !== 'admin' && String(booking.userId) !== req.userId) {
+      return res.status(403).json({ success: false, message: 'Forbidden: You do not have access to this booking.' });
+    }
     return res.json({ success: true, data: booking });
   } catch (error) {
     return res.status(500).json({ success: false, message: 'Could not fetch booking.' });
@@ -169,6 +195,9 @@ exports.getBookingById = async (req, res) => {
 exports.getUserBookings = async (req, res) => {
   try {
     const { userId } = req.params;
+    if (req.user.role !== 'admin' && String(userId) !== req.userId) {
+      return res.status(403).json({ success: false, message: 'Forbidden: You can only view your own bookings.' });
+    }
     if (mongoose.connection.readyState !== 1) {
       return res.status(503).json({ success: false, message: 'Database unavailable.' });
     }

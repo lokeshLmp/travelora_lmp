@@ -123,6 +123,18 @@ export default function Booking() {
     });
   }, [travellersCount]);
 
+  // Proactively wake up the Java booking service while the user completes Steps 1-4.
+  useEffect(() => {
+    api.warmUpBookingService();
+  }, []);
+
+  // Stable idempotency key prevents duplicate bookings on double-clicks or safe retries.
+  const idempotencyKeyRef = useRef(
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  );
+
   // Smoothly return to top when switching steps inside the checkout wizard
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
@@ -308,6 +320,7 @@ export default function Booking() {
       pricing: priceCalc,
       paymentMethod,
       userId: activeUserId,
+      clientRequestId: idempotencyKeyRef.current,
     };
 
     try {
@@ -322,6 +335,9 @@ export default function Booking() {
       };
       storageService.saveBooking(bookingData, activeUserId);
       setCreatedBooking(bookingData);
+      idempotencyKeyRef.current = typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       setCurrentStep(7);
 
       try {
@@ -1015,9 +1031,11 @@ export default function Booking() {
         <div className="card-premium p-10 sm:p-12 bg-white max-w-xl mx-auto text-center space-y-4">
           <LoadingSpinner
             message={
-              elapsedSeconds >= 4
-                ? `Still waiting for the booking service (${elapsedSeconds}s) — cloud hosting may be waking up...`
-                : 'Submitting booking to the server and verifying persistence...'
+              elapsedSeconds >= 6
+                ? `Booking service is waking up on cloud hosting (${elapsedSeconds}s) — safe to wait, duplicates are prevented...`
+                : elapsedSeconds >= 2
+                ? 'Confirming reservation & saving booking ID...'
+                : 'Connecting to booking service...'
             }
           />
           <p className="text-xs text-slate-500">
@@ -1075,7 +1093,7 @@ export default function Booking() {
                 <div><span className="font-semibold text-slate-800">Accommodation: </span>{createdBooking.roomTierName}</div>
                 <div>
                   <span className="font-semibold text-slate-800">Payment: </span>
-                  <span className="uppercase text-emerald-700 font-bold">{createdBooking.paymentMethod} (Simulated)</span>
+                  <span className="uppercase text-emerald-700 font-bold">{createdBooking.paymentMethod} · {createdBooking.paymentStatus || "SIMULATED_CONFIRMED"}</span>
                 </div>
               </div>
             </div>

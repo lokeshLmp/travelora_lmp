@@ -11,8 +11,8 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 dotenv.config();
 
 const app = express();
+app.set('trust proxy', 1);
 
-// If the React app has been built (client/dist), this server also serves it.
 const clientDist = path.join(__dirname, '../client/dist');
 const hasClientBuild = fs.existsSync(path.join(clientDist, 'index.html'));
 if (!hasClientBuild) {
@@ -20,24 +20,71 @@ if (!hasClientBuild) {
     res.send('Travelora backend is running successfully!');
   });
 }
+
 const PORT = process.env.PORT || 5000;
 const MONGO_URI =
   process.env.MONGODB_URI ||
   process.env.MONGO_URI ||
   'mongodb://127.0.0.1:27017/travelora';
 
-// Middleware
-app.use(cors());
-app.use(express.json());
+// Respect CORS_ALLOWED_ORIGINS (comma-separated). Never allow wildcard CORS in production.
+const allowedOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter((o) => Boolean(o) && o !== '*');
+const isProduction = process.env.NODE_ENV === 'production';
 
-// Health Check API
-app.get('/api/health', (req, res) => {
-  res.json({
+if (isProduction && allowedOrigins.length === 0) {
+  console.warn('[Travelora Security] CORS_ALLOWED_ORIGINS is not set in production; cross-origin requests are restricted to same-origin only.');
+}
+
+app.use(
+  cors({
+    origin: allowedOrigins.length > 0
+      ? (origin, cb) => {
+          if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+          const err = new Error('Origin not allowed by CORS');
+          err.status = 403;
+          return cb(err);
+        }
+      : (isProduction ? false : true),
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
+    exposedHeaders: ['X-Booking-Upstream-Ms'],
+  })
+);
+app.use(express.json({ limit: '1mb' }));
+
+// Health Check API (distinguishes process, database, and booking service when ?deep=1)
+app.get('/api/health', async (req, res) => {
+  const dbUp = mongoose.connection.readyState === 1;
+  const payload = {
     status: 'online',
+    process: 'UP',
+    database: dbUp ? 'UP' : 'DOWN',
     system: 'TRAVELORA API',
     time: new Date().toISOString(),
-    demoMode: mongoose.connection.readyState !== 1
-  });
+    demoMode: !dbUp,
+  };
+
+  if (req.query.deep === '1') {
+    const javaBase = (process.env.JAVA_BOOKING_SERVICE_URL || '').replace(/\/+$/, '');
+    if (!javaBase) {
+      payload.bookingService = 'NOT_CONFIGURED';
+    } else {
+      const start = Date.now();
+      try {
+        const up = await fetch(`${javaBase}/api/java/health`, { signal: AbortSignal.timeout(5000) });
+        payload.bookingService = up.ok ? 'UP' : 'DOWN';
+        payload.bookingServiceLatencyMs = Date.now() - start;
+      } catch {
+        payload.bookingService = 'DOWN';
+        payload.bookingServiceLatencyMs = Date.now() - start;
+      }
+    }
+  }
+
+  return res.json(payload);
 });
 
 // Register Routes
@@ -48,15 +95,13 @@ app.use('/api/hotels', require('./routes/hotels'));
 app.use('/api/bookings', require('./routes/bookings'));
 app.use('/api/reviews', require('./routes/reviews'));
 app.use('/api/admin', require('./routes/admin'));
-// Java Spring Boot booking service (proxied): /api/java/bookings, /api/java/health ...
 app.use('/api/java', require('./routes/javaBookings'));
 
-// Unknown API routes return JSON instead of the React page
+// Unknown API routes return JSON instead of HTML
 app.use('/api', (req, res) => {
   res.status(404).json({ success: false, message: 'API endpoint not found' });
 });
 
-// Serve the built React app and support client-side routes (React Router)
 if (hasClientBuild) {
   app.use(express.static(clientDist));
   app.get('*', (req, res) => {
@@ -64,19 +109,18 @@ if (hasClientBuild) {
   });
 }
 
-// Error Handler Middleware
 app.use(errorHandler);
 
-// Connect to MongoDB with graceful fallback for academic demo
 const startServer = async () => {
   try {
     mongoose.set('strictQuery', false);
     await mongoose.connect(MONGO_URI, {
-      serverSelectionTimeoutMS: 2000,
+      serverSelectionTimeoutMS: 5000,
+      maxPoolSize: 20,
+      minPoolSize: 2,
     });
     console.log('[Travelora] ✓ Connected to MongoDB successfully.');
   } catch (err) {
-    // Never print the connection string: it contains the database password.
     const reason = String((err && err.message) || err).replace(/mongodb(\+srv)?:\/\/\S+/gi, '[hidden connection string]');
     console.log('[Travelora] ℹ Could not connect to MongoDB (' + reason + '). Running in Academic Demo Mode with local datasets.');
     if (/[<>]/.test(process.env.MONGODB_URI || '')) {

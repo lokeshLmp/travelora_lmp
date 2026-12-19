@@ -1,6 +1,7 @@
 package com.travelora.booking.model;
 
 import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
@@ -12,7 +13,10 @@ public class Booking {
     @Id
     private String id;
 
+    @Indexed(name = "bookingId_1", unique = true)
     private String bookingId;
+
+    @Indexed(name = "userId_1")
     private String userId;
 
     private String packageId;
@@ -32,6 +36,9 @@ public class Booking {
     private Pricing pricing;
 
     private String paymentMethod;
+    private String paymentStatus;
+    @Indexed(name = "clientRequestId_1", unique = true, sparse = true)
+    private String clientRequestId;
     private String status;
 
     private Instant createdAt;
@@ -171,6 +178,22 @@ public class Booking {
         this.status = status;
     }
 
+
+    public String getPaymentStatus() {
+        return paymentStatus;
+    }
+
+    public void setPaymentStatus(String paymentStatus) {
+        this.paymentStatus = paymentStatus;
+    }
+
+    public String getClientRequestId() {
+        return clientRequestId;
+    }
+
+    public void setClientRequestId(String clientRequestId) {
+        this.clientRequestId = clientRequestId;
+    }
 
     public Instant getCreatedAt() {
         return createdAt;

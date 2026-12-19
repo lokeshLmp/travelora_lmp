@@ -10,6 +10,8 @@ public interface BookingRepository extends MongoRepository<Booking, String> {
 
     Optional<Booking> findByBookingId(String bookingId);
 
+    Optional<Booking> findByClientRequestId(String clientRequestId);
+
     boolean existsByBookingId(String bookingId);
 
     List<Booking> findByUserIdOrderByCreatedAtDesc(String userId);

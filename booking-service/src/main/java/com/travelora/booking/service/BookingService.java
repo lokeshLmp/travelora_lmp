@@ -15,12 +15,13 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
- * Business logic for bookings: validates business rules, verifies and recalculates
- * authoritative INR pricing, generates a unique booking ID, sets server-controlled
- * fields, and persists through the repository.
+ * Business logic for bookings: validates business rules, enforces idempotency via
+ * clientRequestId, verifies and recalculates authoritative INR pricing, generates
+ * a unique booking ID, sets server-controlled fields, and persists through MongoDB.
  */
 @Service
 public class BookingService {
@@ -40,6 +41,14 @@ public class BookingService {
     }
 
     public Booking createBooking(BookingRequest request) {
+        String idempotencyKey = normalizeIdempotencyKey(request.clientRequestId());
+        if (idempotencyKey != null) {
+            Optional<Booking> existing = bookingRepository.findByClientRequestId(idempotencyKey);
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+        }
+
         LocalDate travelDate = parseTravelDate(request.travelDate());
         if (travelDate.isBefore(LocalDate.now(BUSINESS_ZONE))) {
             throw new InvalidBookingException("travelDate cannot be in the past");
@@ -65,10 +74,12 @@ public class BookingService {
         booking.setContact(request.contact());
         booking.setPricing(authoritativePricing);
         booking.setPaymentMethod(paymentMethod);
+        booking.setPaymentStatus("SIMULATED_CONFIRMED");
+        booking.setClientRequestId(idempotencyKey);
         booking.setStatus("CONFIRMED");
         booking.setCreatedAt(Instant.now());
 
-        return saveWithUniqueBookingId(booking);
+        return saveWithUniqueBookingId(booking, idempotencyKey);
     }
 
     public Booking getBookingById(String bookingId) {
@@ -80,11 +91,6 @@ public class BookingService {
         return bookingRepository.findByUserIdOrderByCreatedAtDesc(userId);
     }
 
-    /**
-     * Never blindly trusts client-calculated totals. Validates all components are
-     * non-negative and recomputes subtotal, GST (12%), service fee (INR 350), and
-     * final total when itemized basePrice is provided.
-     */
     private static Pricing validateAndNormalizePricing(Pricing input, int travellersCount) {
         if (input == null) {
             throw new InvalidBookingException("pricing details are required");
@@ -97,7 +103,6 @@ public class BookingService {
             throw new InvalidBookingException("pricing components cannot be negative");
         }
 
-        // Reject invalid promo discounts outside the allowlist.
         long roundedDiscount = Math.round(input.getDiscount());
         if (Math.abs(input.getDiscount() - roundedDiscount) > 0.01 || !ALLOWED_DISCOUNTS.contains(roundedDiscount)) {
             throw new InvalidBookingException("Invalid promotional discount amount");
@@ -132,7 +137,6 @@ public class BookingService {
             return normalized;
         }
 
-        // Legacy fallback payload with only total supplied (still rejects non-positive/negative values)
         Pricing legacy = new Pricing();
         legacy.setTravellerCount(travellersCount);
         legacy.setDiscount(roundedDiscount);
@@ -140,11 +144,11 @@ public class BookingService {
         return legacy;
     }
 
-    /** Tries several random IDs so two bookings can never share a booking ID. */
-    private Booking saveWithUniqueBookingId(Booking booking) {
+    /** Attempts save directly on first pass (saving a MongoDB round-trip), retrying on collision. */
+    private Booking saveWithUniqueBookingId(Booking booking, String idempotencyKey) {
         for (int attempt = 1; attempt <= MAX_ID_ATTEMPTS; attempt++) {
             String candidate = generateBookingId();
-            if (bookingRepository.existsByBookingId(candidate)) {
+            if (attempt > 1 && bookingRepository.existsByBookingId(candidate)) {
                 continue;
             }
             booking.setId(null);
@@ -152,13 +156,17 @@ public class BookingService {
             try {
                 return bookingRepository.save(booking);
             } catch (DuplicateKeyException collision) {
-                // Another request took this ID between the check and the save: try again.
+                if (idempotencyKey != null) {
+                    Optional<Booking> concurrent = bookingRepository.findByClientRequestId(idempotencyKey);
+                    if (concurrent.isPresent()) {
+                        return concurrent.get();
+                    }
+                }
             }
         }
         throw new IllegalStateException("Could not generate a unique booking ID");
     }
 
-    /** Same format the project already used: TRV-<year>-<5 digits>, e.g. TRV-2026-48213. */
     String generateBookingId() {
         int number = 10000 + random.nextInt(90000);
         return "TRV-" + LocalDate.now(BUSINESS_ZONE).getYear() + "-" + number;
@@ -170,6 +178,14 @@ public class BookingService {
         } catch (DateTimeParseException | NullPointerException ex) {
             throw new InvalidBookingException("travelDate must be a valid date in the format YYYY-MM-DD");
         }
+    }
+
+    private static String normalizeIdempotencyKey(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.length() > 128 ? trimmed.substring(0, 128) : trimmed;
     }
 
     private static String valueOrDefault(String value, String fallback) {
