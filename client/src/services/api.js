@@ -8,26 +8,31 @@ import { storageService } from './storageService';
 // development, the Node server in production). Set VITE_API_BASE_URL only if the API lives elsewhere.
 const API_BASE = `${(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')}/api`;
 
-const DEMO_ACCOUNTS = {
-  'admin@travelora.com': {
-    password: 'admin123',
-    user: { id: 'usr-admin', name: 'Travelora Admin', email: 'admin@travelora.com', role: 'admin', phone: '+91 98765 43210' },
-    token: 'demo-local-admin-session',
-  },
-  'user@travelora.com': {
-    password: 'travelora123',
-    user: { id: 'usr-demo-traveler', name: 'Aarav Sharma', email: 'user@travelora.com', role: 'user', phone: '+91 98765 01234' },
-    token: 'demo-local-user-session',
-  },
-};
-
 function authHeaders() {
   const token = storageService.getToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-function isNetworkFailure(err) {
-  return err instanceof TypeError || err?.name === 'TimeoutError' || err?.name === 'AbortError';
+function classifyAuthNetworkError(err, actionLabel) {
+  if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+    return {
+      success: false,
+      code: 'AUTH_TIMEOUT',
+      message: `The authentication server took too long to respond while ${actionLabel}. Please try again in a moment.`,
+    };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      success: false,
+      code: 'NETWORK_OFFLINE',
+      message: 'You appear to be offline. Please check your internet connection and try again.',
+    };
+  }
+  return {
+    success: false,
+    code: 'AUTH_UNREACHABLE',
+    message: 'Unable to reach the authentication server right now. Please try again shortly.',
+  };
 }
 
 function createTypedError(message, code, status = 0) {
@@ -363,7 +368,7 @@ export const api = {
     return data;
   },
 
-  // Auth: NEVER silently turn a real 401/400 rejection into a fake login!
+  // Auth: strictly require real backend verification — never create fake offline sessions.
   login: async (credentials) => {
     const email = (credentials.email || '').trim().toLowerCase();
     const password = credentials.password || '';
@@ -372,73 +377,80 @@ export const api = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(30000),
       });
       const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        const data = await res.json();
-        if (!res.ok) {
-          return { success: false, message: data.message || 'Invalid email or password.' };
-        }
-        return data;
+      if (!contentType.includes('application/json')) {
+        return { success: false, status: res.status, code: 'AUTH_UNAVAILABLE', message: 'Authentication service is unavailable. Please try again shortly.' };
       }
-      // Static hosting returned HTML/404 instead of JSON API -> treat as offline demo fallback below
-      if (!isNetworkFailure(new TypeError('API unavailable'))) {
-        return { success: false, message: 'Authentication server is unavailable.' };
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return {
+          success: false,
+          status: res.status,
+          code: res.status === 429 ? 'RATE_LIMITED' : res.status >= 500 ? 'SERVER_ERROR' : 'INVALID_CREDENTIALS',
+          message:
+            data?.message ||
+            (res.status === 429
+              ? 'Too many login attempts. Please wait a few minutes and try again.'
+              : res.status >= 500
+                ? 'The authentication server encountered an error. Please try again shortly.'
+                : 'Invalid email or password.'),
+        };
       }
+      if (!data?.success || !data.user || typeof data.token !== 'string' || !data.token.trim()) {
+        return { success: false, code: 'INVALID_SESSION', message: 'The authentication server returned an invalid session response. Please try again.' };
+      }
+      return data;
     } catch (err) {
-      if (!isNetworkFailure(err)) {
-        return { success: false, message: err.message || 'Login failed.' };
-      }
+      return classifyAuthNetworkError(err, 'signing you in');
     }
-
-    // Offline / static-host fallback: ONLY documented demo credentials are accepted.
-    const demo = DEMO_ACCOUNTS[email];
-    if (demo && demo.password === password) {
-      return { success: true, user: demo.user, token: demo.token, demoFallback: true };
-    }
-    return {
-      success: false,
-      message: 'Server unreachable. Use demo credentials (user@travelora.com / travelora123 or admin@travelora.com / admin123).',
-    };
   },
 
   register: async (userData) => {
+    const payload = {
+      name: (userData.name || '').trim(),
+      email: (userData.email || '').trim().toLowerCase(),
+      phone: (userData.phone || '').trim(),
+      password: userData.password || '',
+    };
     try {
       const res = await fetch(`${API_BASE}/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(userData),
-        signal: AbortSignal.timeout(10000),
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(30000),
       });
       const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        const data = await res.json();
-        if (!res.ok) {
-          return { success: false, message: data.message || 'Registration failed.' };
-        }
-        return data;
+      if (!contentType.includes('application/json')) {
+        return { success: false, status: res.status, code: 'AUTH_UNAVAILABLE', message: 'Registration service is unavailable. Please try again shortly.' };
       }
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return {
+          success: false,
+          status: res.status,
+          code: res.status === 409 ? 'DUPLICATE_EMAIL' : res.status === 429 ? 'RATE_LIMITED' : res.status === 503 ? 'DATABASE_UNAVAILABLE' : res.status >= 500 ? 'SERVER_ERROR' : 'INVALID_REGISTRATION',
+          message:
+            data?.message ||
+            (res.status === 409
+              ? 'An account with this email already exists. Please sign in instead.'
+              : res.status === 429
+                ? 'Too many registration attempts. Please wait a few minutes and try again.'
+                : res.status === 503
+                  ? 'Registration is temporarily unavailable. Please try again shortly.'
+                  : res.status >= 500
+                    ? 'The server could not complete your registration. Please try again shortly.'
+                    : 'Registration failed. Please check your details and try again.'),
+        };
+      }
+      if (!data?.success || !data.user || typeof data.token !== 'string' || !data.token.trim()) {
+        return { success: false, code: 'INVALID_SESSION', message: 'The server returned an invalid session response. Your account session was not started.' };
+      }
+      return data;
     } catch (err) {
-      if (!isNetworkFailure(err)) {
-        return { success: false, message: err.message || 'Registration failed.' };
-      }
+      return classifyAuthNetworkError(err, 'creating your account');
     }
-
-    // Offline demo fallback (clearly flagged)
-    const email = (userData.email || '').trim().toLowerCase();
-    return {
-      success: true,
-      demoFallback: true,
-      user: {
-        id: `usr-local-${email.replace(/[^a-z0-9]/g, '').slice(0, 12) || Date.now()}`,
-        name: userData.name,
-        email,
-        phone: userData.phone || '',
-        role: 'user',
-      },
-      token: 'demo-local-user-session',
-    };
   },
 
   updateProfile: async (updatedData) => {

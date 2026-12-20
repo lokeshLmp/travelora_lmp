@@ -19,7 +19,7 @@ exports.register = async (req, res) => {
     if (mongoose.connection.readyState === 1) {
       const userExists = await User.findOne({ email: cleanEmail });
       if (userExists) {
-        return res.status(400).json({ success: false, message: 'User already exists with this email.' });
+        return res.status(409).json({ success: false, message: 'An account with this email already exists. Please sign in instead.' });
       }
       const user = await User.create({
         name: String(name).trim(),
@@ -32,6 +32,13 @@ exports.register = async (req, res) => {
         success: true,
         user: { id: String(user._id), name: user.name, email: user.email, phone: user.phone, role: user.role },
         token: generateToken({ id: String(user._id), role: user.role }),
+      });
+    }
+
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({
+        success: false,
+        message: 'Registration is temporarily unavailable because the database is disconnected. Please try again shortly.',
       });
     }
 
@@ -50,6 +57,9 @@ exports.register = async (req, res) => {
       token: generateToken({ ...demoUser, demo: true }),
     });
   } catch (error) {
+    if (error && error.code === 11000) {
+      return res.status(409).json({ success: false, message: 'An account with this email already exists. Please sign in instead.' });
+    }
     return res.status(500).json({ success: false, message: 'Registration failed.' });
   }
 };
