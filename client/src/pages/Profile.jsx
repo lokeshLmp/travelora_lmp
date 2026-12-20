@@ -39,10 +39,10 @@ export default function Profile() {
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-3 pt-2">
-            <Link to="/login" className="btn-primary text-sm font-bold px-6">
+            <Link to="/login" state={{ from: '/profile' }} className="btn-primary text-sm font-bold px-6">
               Log In
             </Link>
-            <Link to="/signup" className="btn-outline text-sm font-semibold px-6">
+            <Link to="/signup" state={{ from: '/profile' }} className="btn-outline text-sm font-semibold px-6">
               Create Account
             </Link>
           </div>

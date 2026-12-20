@@ -163,7 +163,7 @@ export default function Admin() {
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-3 pt-2">
-            <Link to="/login" className="btn-primary text-sm font-bold px-6">Sign In as Admin</Link>
+            <Link to="/login" state={{ from: '/admin' }} className="btn-primary text-sm font-bold px-6">Sign In as Admin</Link>
             <Link to="/" className="btn-outline text-sm font-semibold px-6">Back to Home</Link>
           </div>
         </div>
