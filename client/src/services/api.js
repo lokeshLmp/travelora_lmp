@@ -30,6 +30,81 @@ function isNetworkFailure(err) {
   return err instanceof TypeError || err?.name === 'TimeoutError' || err?.name === 'AbortError';
 }
 
+function createTypedError(message, code, status = 0) {
+  const err = new Error(message);
+  err.code = code;
+  if (status) err.status = status;
+  return err;
+}
+
+function classifyBookingHttpError(status, data) {
+  const details = Array.isArray(data?.details) && data.details.length ? ` (${data.details.join('; ')})` : '';
+  const serverMsg = typeof data?.message === 'string' ? data.message.trim() : '';
+  const serverCode = typeof data?.code === 'string' ? data.code : '';
+
+  if (status === 401 || status === 403 || serverCode === 'AUTH_INVALID') {
+    return createTypedError(
+      serverMsg || 'Your session has expired or could not be verified. Please sign in again before confirming your booking.',
+      'AUTH_INVALID',
+      status
+    );
+  }
+  if (status === 400 || status === 422) {
+    return createTypedError(
+      `${serverMsg || 'Please review your booking details and try again.'}${details}`,
+      'INVALID_BOOKING',
+      status
+    );
+  }
+  if (status === 409 || serverCode === 'DUPLICATE_BOOKING') {
+    return createTypedError(
+      serverMsg || 'This booking request is already being processed or matches an existing reservation. Please check My Trips before retrying.',
+      'DUPLICATE_BOOKING',
+      status
+    );
+  }
+  if (status === 429) {
+    return createTypedError(
+      serverMsg || 'Too many booking attempts. Please wait a moment and try again.',
+      'RATE_LIMITED',
+      status
+    );
+  }
+  if (status === 404) {
+    return createTypedError(
+      'Booking API endpoint was not found (HTTP 404). Please verify the backend API URL configuration.',
+      'ENDPOINT_NOT_FOUND',
+      status
+    );
+  }
+  if (status === 504 || serverCode === 'JAVA_TIMEOUT') {
+    return createTypedError(
+      serverMsg || 'The booking service took too long to respond while starting up. Please retry safely — duplicate bookings are prevented.',
+      'JAVA_TIMEOUT',
+      status
+    );
+  }
+  if (status === 502 || serverCode === 'JAVA_UNREACHABLE') {
+    return createTypedError(
+      serverMsg || 'The booking processing service is temporarily unavailable. Your booking was not confirmed. Please try again shortly.',
+      'JAVA_UNREACHABLE',
+      status
+    );
+  }
+  if (status === 503 || serverCode === 'DATABASE_UNAVAILABLE') {
+    return createTypedError(
+      serverMsg || 'The booking database is temporarily unavailable. Your booking was not confirmed. Please try again later.',
+      'DATABASE_UNAVAILABLE',
+      status
+    );
+  }
+  return createTypedError(
+    serverMsg ? `${serverMsg}${details}` : `The booking service encountered an unexpected error (HTTP ${status}). Your booking was not confirmed.`,
+    'SERVER_ERROR',
+    status
+  );
+}
+
 // Helper to check if server is reachable
 export const checkServerHealth = async () => {
   try {
@@ -180,38 +255,60 @@ export const api = {
       if (bookingPayload?.clientRequestId) {
         headers['Idempotency-Key'] = String(bookingPayload.clientRequestId);
       }
+      // 95s client timeout provides a 5s buffer above JAVA_BOOKING_TIMEOUT_MS (90s)
+      // so the server's structured 504 response reaches the UI cleanly.
       res = await fetch(`${API_BASE}/java/bookings`, {
         method: 'POST',
         headers,
         body: JSON.stringify(bookingPayload),
-        signal: AbortSignal.timeout(65000),
+        signal: AbortSignal.timeout(95000),
       });
     } catch (err) {
-      throw new Error(
-        err && err.name === 'TimeoutError'
-          ? 'The booking service is taking too long to respond (it may be waking up). Please try again in a minute.'
-          : 'Could not reach the booking service. Please check your connection and try again.'
+      if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+        throw createTypedError(
+          'The booking service is taking too long to respond (cloud hosting may be waking up). Please retry safely — duplicate bookings are prevented.',
+          'JAVA_TIMEOUT'
+        );
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw createTypedError(
+          'You appear to be offline. Please check your internet connection and try again.',
+          'NETWORK_OFFLINE'
+        );
+      }
+      throw createTypedError(
+        'Unable to reach the booking API from this site. The API service may be unavailable or cross-origin access may be misconfigured. Please try again shortly.',
+        'API_UNREACHABLE'
       );
     }
 
     const elapsedMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startTime);
+    const contentType = res.headers.get('content-type') || '';
     let data = null;
-    try {
-      data = await res.json();
-    } catch {
-      data = null;
+    if (contentType.includes('application/json')) {
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
     }
 
     if (!res.ok) {
-      const details = Array.isArray(data?.details) && data.details.length ? ` (${data.details.join('; ')})` : '';
-      const fallback =
-        res.status === 404
-          ? 'Booking API endpoint was not found (HTTP 404). Make sure the Node.js server is deployed and serving /api/java.'
-          : `Booking failed (HTTP ${res.status}).`;
-      throw new Error(`${data?.message || fallback}${details}`);
+      throw classifyBookingHttpError(res.status, data);
+    }
+    if (!contentType.includes('application/json')) {
+      throw createTypedError(
+        'The booking API returned an unexpected non-JSON response. Please verify the backend API URL configuration.',
+        'UNEXPECTED_RESPONSE',
+        res.status
+      );
     }
     if (!data || !data.bookingId) {
-      throw new Error('The booking service returned an unexpected response. Your booking was not confirmed.');
+      throw createTypedError(
+        'The booking service returned an unexpected response. Your booking was not confirmed.',
+        'UNEXPECTED_RESPONSE',
+        res.status
+      );
     }
     return { ...data, _responseTimeMs: elapsedMs };
   },
@@ -226,17 +323,27 @@ export const api = {
   },
 
   getJavaUserBookings: async (userId) => {
-    const res = await fetch(`${API_BASE}/java/bookings/user/${encodeURIComponent(userId)}`, {
-      headers: authHeaders(),
-      signal: AbortSignal.timeout(25000),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => null);
-      const err = new Error(data?.message || `Could not load bookings from server (HTTP ${res.status}).`);
-      err.status = res.status;
-      throw err;
+    let res;
+    try {
+      res = await fetch(`${API_BASE}/java/bookings/user/${encodeURIComponent(userId)}`, {
+        headers: authHeaders(),
+        signal: AbortSignal.timeout(30000),
+      });
+    } catch (err) {
+      if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+        throw createTypedError('The booking service timed out while loading your trips.', 'JAVA_TIMEOUT');
+      }
+      throw createTypedError('Unable to reach the booking API while loading your trips.', 'API_UNREACHABLE');
     }
-    return res.json();
+    const contentType = res.headers.get('content-type') || '';
+    const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+    if (!res.ok) {
+      throw classifyBookingHttpError(res.status, data);
+    }
+    if (!contentType.includes('application/json') || !Array.isArray(data)) {
+      throw createTypedError('Could not load bookings from server (unexpected response).', 'UNEXPECTED_RESPONSE', res.status);
+    }
+    return data;
   },
 
   // Node Bookings (kept for compatibility, never returns fake success)

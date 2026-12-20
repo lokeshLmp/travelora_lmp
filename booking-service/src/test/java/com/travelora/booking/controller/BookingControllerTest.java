@@ -118,6 +118,14 @@ class BookingControllerTest {
     }
 
     @Test
+    void postEmptyObjectReturnsValidationFailedWithTravellersCount() throws Exception {
+        mockMvc.perform(post("/api/java/bookings").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Validation failed"))
+                .andExpect(content().string(containsString("travellersCount")));
+    }
+
+    @Test
     void postMalformedJsonReturns400() throws Exception {
         mockMvc.perform(post("/api/java/bookings").contentType(MediaType.APPLICATION_JSON).content("{ not json"))
                 .andExpect(status().isBadRequest())

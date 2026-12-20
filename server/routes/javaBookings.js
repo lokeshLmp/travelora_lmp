@@ -11,7 +11,7 @@ const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
-const BOOKING_TIMEOUT_MS = Number(process.env.JAVA_BOOKING_TIMEOUT_MS) || 60000;
+const BOOKING_TIMEOUT_MS = Number(process.env.JAVA_BOOKING_TIMEOUT_MS) || 90000;
 const HEALTH_TIMEOUT_MS = Number(process.env.JAVA_HEALTH_TIMEOUT_MS) || 8000;
 
 const bookingLimiter = createRateLimiter({
@@ -46,9 +46,10 @@ async function forward(res, javaPath, options = {}, timeoutMs = BOOKING_TIMEOUT_
     );
     return res.status(timedOut ? 504 : 502).json({
       success: false,
+      code: timedOut ? 'JAVA_TIMEOUT' : 'JAVA_UNREACHABLE',
       message: timedOut
         ? 'The booking service took too long to respond (cloud hosting may be starting up). Please retry safely — duplicate bookings are prevented.'
-        : 'The booking service is currently unreachable. Please try again shortly.',
+        : 'The booking service is currently unreachable. Your booking was not confirmed. Please try again shortly.',
     });
   }
 }
@@ -58,13 +59,33 @@ router.post('/bookings', bookingLimiter, (req, res) => {
   const payload = { ...(req.body || {}) };
   const header = req.headers.authorization || '';
   if (header.startsWith('Bearer ')) {
+    const token = header.slice(7).trim();
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        code: 'AUTH_INVALID',
+        message: 'Authentication token is missing. Please sign in again before confirming your booking.',
+      });
+    }
     try {
-      const decoded = jwt.verify(header.slice(7).trim(), JWT_SECRET);
-      if (decoded && decoded.id) payload.userId = String(decoded.id);
-    } catch {
-      // Ignore expired/invalid token on public guest checkout only if no strict auth required;
-      // userId remains guest-user so users cannot spoof another account's ID.
-      payload.userId = 'guest-user';
+      const decoded = jwt.verify(token, JWT_SECRET);
+      if (!decoded || !decoded.id) {
+        return res.status(401).json({
+          success: false,
+          code: 'AUTH_INVALID',
+          message: 'Your session could not be verified. Please sign in again before confirming your booking.',
+        });
+      }
+      payload.userId = String(decoded.id);
+    } catch (err) {
+      const expired = err && err.name === 'TokenExpiredError';
+      return res.status(401).json({
+        success: false,
+        code: 'AUTH_INVALID',
+        message: expired
+          ? 'Your session has expired. Please sign in again before confirming your booking.'
+          : 'Your session is invalid or from an offline demo login. Please sign in again before confirming your booking.',
+      });
     }
   } else {
     payload.userId = 'guest-user';
@@ -114,9 +135,15 @@ router.get('/bookings/:bookingId', protect, async (req, res) => {
     res.type(upstream.headers.get('content-type') || 'application/json');
     return res.send(text);
   } catch (err) {
+    const elapsedMs = Date.now() - startedAt;
     const timedOut = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    console.error(
+      `[Java Proxy] GET ${javaPath} failed (${elapsedMs}ms):`,
+      err && ((err.cause && err.cause.code) || err.code || err.name)
+    );
     return res.status(timedOut ? 504 : 502).json({
       success: false,
+      code: timedOut ? 'JAVA_TIMEOUT' : 'JAVA_UNREACHABLE',
       message: timedOut
         ? 'The booking service took too long to respond.'
         : 'The booking service is currently unreachable.',

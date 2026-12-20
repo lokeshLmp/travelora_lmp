@@ -33,9 +33,10 @@ public record BookingRequest(
         @Pattern(regexp = "\\d{4}-\\d{2}-\\d{2}", message = "travelDate must use the format YYYY-MM-DD")
         String travelDate,
 
+        @NotNull(message = "travellersCount is required")
         @Min(value = 1, message = "travellersCount must be at least 1")
         @Max(value = 50, message = "travellersCount must not be more than 50")
-        int travellersCount,
+        Integer travellersCount,
 
         List<@Valid Traveller> travellersList,
 
