@@ -115,8 +115,7 @@ React Booking page ──POST /api/java/bookings──▶ Node.js server ──f
 * The Java service validates the booking, generates the booking ID, saves it to MongoDB and returns it.
 * If the Java service or database fails, the booking page shows an error and does **not** show a success screen.
 
-```
----
+
 ## 👨‍💻 Author
 
 ### **Lokesh Patil**
