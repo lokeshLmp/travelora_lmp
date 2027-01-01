@@ -425,33 +425,7 @@ The same paths are available through the Node server (`http://localhost:5000/api
                "subtotal": 29998, "taxes": 0, "serviceFee": 0, "discount": 0, "total": 29998 },
   "paymentMethod": "upi"
 }
-```
-**Illustrative response `201`** (shape produced by the code; the ID, `id` and `createdAt` differ on every call)
-```json
-{
-  "id": "6720f1c2a1b2c3d4e5f60718",
-  "bookingId": "TRV-2026-48213",
-  "userId": "guest-user",
-  "destination": "Goa",
-  "travelDate": "2026-12-20",
-  "travellersCount": 2,
-  "status": "CONFIRMED",
-  "createdAt": "2026-10-23T09:15:30.123Z",
-  "contact": { "name": "Lokesh", "email": "test@example.com", "phone": "9999999999" },
-  "pricing": { "total": 29998.0 }
-}
-```
-**Illustrative validation error `400`**
-```json
-{
-  "success": false, "status": 400, "error": "Validation failed",
-  "message": "The booking request is invalid. Please correct the listed fields.",
-  "details": [ "contact.email: contact email must be a valid email address", "destination: destination is required" ],
-  "timestamp": "2026-10-23T09:16:02.511Z"
-}
-```
-**`404`:** `{"success":false,"status":404,"error":"Not found","message":"Booking not found: TRV-2026-00000", ...}`
-
+``
 ## 5. MongoDB integration
 * Dependency: `spring-boot-starter-data-mongodb`. The connection comes from the `MONGODB_URI` environment variable (`spring.mongodb.uri` in `application.properties`); nothing secret is stored in the code.
 * `Booking` is annotated `@Document(collection = "bookings")`, the **same collection** the Node.js `Booking` model uses, with the same field names, so both services read each other's bookings.
@@ -495,21 +469,3 @@ The same paths are available through the Node server (`http://localhost:5000/api
 
 > *Built with the goal of creating a modern, scalable and user-friendly travel booking experience.*
 ---
-
-## 🔑 Demo Credentials
-
-| Role | Email | Password |
-| :--- | :--- | :--- |
-| **Admin** | `admin@travelora.com` | `admin123` |
-| **Traveler** | `user@travelora.com` | `travelora123` |
-
-*(Or enter any name/email during signup or checkout)*
-
----
-
-## 👨‍🏫 Evaluation & Presentation Tips
-- Show the **Homepage Hero Search tabs** and live search filters.
-- Walk through the **7-Step Booking Flow** on any package (e.g. *Goa Escape* or *Kashmir Paradise*).
-- Demonstrate the **Dynamic Price Breakdown** with Promo Code `TRAVEL500`.
-- Show the **Print/Download Voucher** on confirmation.
-- Open `/admin` to show **KPI Metrics**, **Monthly Trends Chart**, and **Package Management**.
