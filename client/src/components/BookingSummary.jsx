@@ -136,7 +136,7 @@ export default function BookingSummary({
 
       <div className="pt-1 flex items-start gap-2 text-[11px] text-slate-500 bg-slate-50 p-3 rounded-xl border border-slate-100">
         <ShieldCheck className="w-4 h-4 text-secondary shrink-0 mt-0.5" />
-        <span>Simulated payment checkout (no real money charged). Digital voucher issued only after server confirmation.</span>
+        <span>Simulated checkout · No real money is charged. Your travel voucher is issued immediately upon confirmation.</span>
       </div>
     </div>
   );

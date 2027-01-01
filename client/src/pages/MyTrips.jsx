@@ -40,8 +40,8 @@ export default function MyTrips() {
     if (!user || isLocalSession) {
       setSyncWarning(
         !user
-          ? 'Sign in to view your synced bookings across devices. Showing guest bookings saved on this browser.'
-          : 'You are using a local demo session. Connect to the live API to sync server bookings.'
+          ? 'Sign in to view your bookings across all your devices. Showing guest bookings saved in this browser.'
+          : 'Please sign in again to refresh your latest bookings.'
       );
       setLoading(false);
       return;
@@ -55,11 +55,11 @@ export default function MyTrips() {
       }
     } catch (err) {
       if (err?.status === 401) {
-        setSyncWarning('Your session expired. Please sign in again to sync your server bookings.');
+        setSyncWarning('Your session expired. Please sign in again to view your latest bookings.');
       } else if (localBookings.length > 0) {
-        setSyncWarning('Showing bookings saved on this device (live booking service is currently unreachable).');
+        setSyncWarning('Showing your saved bookings on this device while we refresh your latest trips.');
       } else {
-        setSyncWarning(err?.message || 'Could not reach the live booking service. Bookings made while connected will appear here.');
+        setSyncWarning(err?.message || 'We could not refresh your trips right now. Please try again in a moment.');
       }
     } finally {
       setLoading(false);

@@ -2,6 +2,7 @@ package com.travelora.booking.controller;
 
 import com.travelora.booking.exception.BookingNotFoundException;
 import com.travelora.booking.exception.GlobalExceptionHandler;
+import com.travelora.booking.exception.IdempotencyConflictException;
 import com.travelora.booking.model.Booking;
 import com.travelora.booking.service.BookingService;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,18 +70,64 @@ class BookingControllerTest {
     }
 
     @Test
-    void postValidBookingReturns201AndSavedBooking() throws Exception {
+    void postValidBookingReturns201WithTimingHeaders() throws Exception {
         Booking saved = new Booking();
         saved.setBookingId("TRV-2026-12345");
         saved.setStatus("CONFIRMED");
         saved.setDestination("Goa");
         saved.setCreatedAt(Instant.parse("2026-10-23T07:21:00Z"));
-        when(service.createBooking(any())).thenReturn(saved);
+        when(service.createBookingWithMetrics(any()))
+                .thenReturn(new BookingService.BookingResult(saved, false, 1, 12, 13));
 
         mockMvc.perform(post("/api/java/bookings").contentType(MediaType.APPLICATION_JSON).content(validJson()))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.bookingId").value("TRV-2026-12345"))
-                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("X-Booking-Engine", "travelora-java"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("X-Idempotent-Replay", "false"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().exists("Server-Timing"));
+    }
+
+    @Test
+    void postIdempotentReplayReturns200AndReplayHeader() throws Exception {
+        Booking existing = new Booking();
+        existing.setBookingId("TRV-2026-54321");
+        existing.setStatus("CONFIRMED");
+        when(service.createBookingWithMetrics(any()))
+                .thenReturn(new BookingService.BookingResult(existing, true, 1, 4, 5));
+
+        mockMvc.perform(post("/api/java/bookings").contentType(MediaType.APPLICATION_JSON).content(validJson()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.bookingId").value("TRV-2026-54321"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("X-Idempotent-Replay", "true"));
+    }
+
+    @Test
+    void postIdempotencyConflictReturns409WithoutLeakingBookingData() throws Exception {
+        when(service.createBookingWithMetrics(any())).thenThrow(new IdempotencyConflictException());
+
+        mockMvc.perform(post("/api/java/bookings").contentType(MediaType.APPLICATION_JSON).content(validJson()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_CONFLICT"))
+                .andExpect(content().string(not(containsString("TRV-"))))
+                .andExpect(content().string(not(containsString("test@example.com"))));
+    }
+
+    @Test
+    void getByClientRequestIdReturns200WhenFoundAnd404WhenMissing() throws Exception {
+        Booking found = new Booking();
+        found.setBookingId("TRV-2026-99999");
+        when(service.findByClientRequestId("req-found")).thenReturn(java.util.Optional.of(found));
+        when(service.findByClientRequestId("req-missing")).thenReturn(java.util.Optional.empty());
+
+        mockMvc.perform(get("/api/java/bookings/by-request/req-found"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.bookingId").value("TRV-2026-99999"));
+
+        mockMvc.perform(get("/api/java/bookings/by-request/req-missing"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false));
     }
 
     @Test
@@ -165,7 +212,7 @@ class BookingControllerTest {
 
     @Test
     void databaseFailureReturns503WithoutLeakingDetails() throws Exception {
-        when(service.createBooking(any()))
+        when(service.createBookingWithMetrics(any()))
                 .thenThrow(new DataAccessResourceFailureException(
                         "Exception authenticating MongoCredential{userName='<username>', password='secret-pass'}"));
 

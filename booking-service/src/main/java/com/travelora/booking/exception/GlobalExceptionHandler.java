@@ -53,6 +53,18 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.NOT_FOUND, "Not found", ex.getMessage(), List.of());
     }
 
+    @ExceptionHandler(IdempotencyConflictException.class)
+    public ResponseEntity<ApiError> handleIdempotencyConflict(IdempotencyConflictException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of(
+                        HttpStatus.CONFLICT.value(),
+                        "Conflict",
+                        "IDEMPOTENCY_KEY_CONFLICT",
+                        ex.getMessage(),
+                        List.of()
+                ));
+    }
+
     @ExceptionHandler({DataAccessException.class, MongoException.class})
     public ResponseEntity<ApiError> handleDatabaseFailure(Exception ex) {
         // Log only the exception type: the message may contain the DB username/host.
