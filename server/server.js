@@ -50,7 +50,7 @@ app.use(
       : (isProduction ? false : true),
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
-    exposedHeaders: ['X-Booking-Upstream-Ms'],
+    exposedHeaders: ['X-Booking-Upstream-Ms', 'Server-Timing', 'X-Booking-Engine', 'X-Idempotent-Replay'],
   })
 );
 app.use(express.json({ limit: '1mb' }));

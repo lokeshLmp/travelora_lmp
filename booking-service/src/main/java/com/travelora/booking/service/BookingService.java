@@ -2,15 +2,22 @@ package com.travelora.booking.service;
 
 import com.travelora.booking.dto.BookingRequest;
 import com.travelora.booking.exception.BookingNotFoundException;
+import com.travelora.booking.exception.IdempotencyConflictException;
 import com.travelora.booking.exception.InvalidBookingException;
 import com.travelora.booking.model.Booking;
 import com.travelora.booking.model.Pricing;
 import com.travelora.booking.repository.BookingRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.Objects;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
@@ -19,12 +26,15 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Business logic for bookings: validates business rules, enforces idempotency via
- * clientRequestId, verifies and recalculates authoritative INR pricing, generates
- * a unique booking ID, sets server-controlled fields, and persists through MongoDB.
+ * Authoritative Java booking engine: validates business rules, recomputes INR pricing,
+ * enforces database-level atomic idempotency via insert-first semantics (eliminating
+ * the redundant pre-insert read on fresh bookings), records PII-free lifecycle timings,
+ * and persists bookings to MongoDB.
  */
 @Service
 public class BookingService {
+
+    private static final Logger log = LoggerFactory.getLogger(BookingService.class);
 
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
     private static final int MAX_ID_ATTEMPTS = 10;
@@ -36,18 +46,25 @@ public class BookingService {
     private final BookingRepository bookingRepository;
     private final SecureRandom random = new SecureRandom();
 
+    public record BookingResult(
+            Booking booking,
+            boolean idempotentReplay,
+            long validationMs,
+            long dbMs,
+            long totalMs
+    ) {}
+
     public BookingService(BookingRepository bookingRepository) {
         this.bookingRepository = bookingRepository;
     }
 
     public Booking createBooking(BookingRequest request) {
+        return createBookingWithMetrics(request).booking();
+    }
+
+    public BookingResult createBookingWithMetrics(BookingRequest request) {
+        long startNs = System.nanoTime();
         String idempotencyKey = normalizeIdempotencyKey(request.clientRequestId());
-        if (idempotencyKey != null) {
-            Optional<Booking> existing = bookingRepository.findByClientRequestId(idempotencyKey);
-            if (existing.isPresent()) {
-                return existing.get();
-            }
-        }
 
         LocalDate travelDate = parseTravelDate(request.travelDate());
         if (travelDate.isBefore(LocalDate.now(BUSINESS_ZONE))) {
@@ -60,6 +77,8 @@ public class BookingService {
         }
 
         Pricing authoritativePricing = validateAndNormalizePricing(request.pricing(), request.travellersCount());
+        long validationDoneNs = System.nanoTime();
+        long validationMs = nanosToMs(validationDoneNs - startNs);
 
         Booking booking = new Booking();
         booking.setUserId(valueOrDefault(request.userId(), "guest-user"));
@@ -79,7 +98,21 @@ public class BookingService {
         booking.setStatus("CONFIRMED");
         booking.setCreatedAt(Instant.now());
 
-        return saveWithUniqueBookingId(booking, idempotencyKey);
+        long dbStartNs = System.nanoTime();
+        SaveOutcome outcome = saveWithUniqueBookingId(booking, idempotencyKey);
+        long dbMs = nanosToMs(System.nanoTime() - dbStartNs);
+        long totalMs = nanosToMs(System.nanoTime() - startNs);
+
+        log.info("event=booking_processed booking_id={} outcome={} idempotent_replay={} attempts={} validation_ms={} db_ms={} total_ms={}",
+                outcome.booking().getBookingId(),
+                outcome.idempotentReplay() ? "REPLAY" : "CREATED",
+                outcome.idempotentReplay(),
+                outcome.attempts(),
+                validationMs,
+                dbMs,
+                totalMs);
+
+        return new BookingResult(outcome.booking(), outcome.idempotentReplay(), validationMs, dbMs, totalMs);
     }
 
     public Booking getBookingById(String bookingId) {
@@ -87,8 +120,19 @@ public class BookingService {
                 .orElseThrow(() -> new BookingNotFoundException(bookingId));
     }
 
+    public Optional<Booking> findByClientRequestId(String clientRequestId) {
+        String key = normalizeIdempotencyKey(clientRequestId);
+        if (key == null) {
+            return Optional.empty();
+        }
+        return bookingRepository.findByClientRequestId(key);
+    }
+
     public List<Booking> getBookingsByUser(String userId) {
-        return bookingRepository.findByUserIdOrderByCreatedAtDesc(userId);
+        long startNs = System.nanoTime();
+        List<Booking> bookings = bookingRepository.findByUserIdOrderByCreatedAtDesc(userId);
+        log.info("event=user_bookings_loaded count={} db_ms={}", bookings.size(), nanosToMs(System.nanoTime() - startNs));
+        return bookings;
     }
 
     private static Pricing validateAndNormalizePricing(Pricing input, int travellersCount) {
@@ -144,8 +188,14 @@ public class BookingService {
         return legacy;
     }
 
-    /** Attempts save directly on first pass (saving a MongoDB round-trip), retrying on collision. */
-    private Booking saveWithUniqueBookingId(Booking booking, String idempotencyKey) {
+    private record SaveOutcome(Booking booking, boolean idempotentReplay, int attempts) {}
+
+    /**
+     * Insert-first strategy: persists in a single MongoDB round trip on the happy path.
+     * Unique indexes on bookingId and sparse clientRequestId enforce atomicity; on
+     * DuplicateKeyException we check clientRequestId to return the original booking.
+     */
+    private SaveOutcome saveWithUniqueBookingId(Booking booking, String idempotencyKey) {
         for (int attempt = 1; attempt <= MAX_ID_ATTEMPTS; attempt++) {
             String candidate = generateBookingId();
             if (attempt > 1 && bookingRepository.existsByBookingId(candidate)) {
@@ -154,12 +204,23 @@ public class BookingService {
             booking.setId(null);
             booking.setBookingId(candidate);
             try {
-                return bookingRepository.save(booking);
+                return new SaveOutcome(bookingRepository.save(booking), false, attempt);
             } catch (DuplicateKeyException collision) {
                 if (idempotencyKey != null) {
-                    Optional<Booking> concurrent = bookingRepository.findByClientRequestId(idempotencyKey);
-                    if (concurrent.isPresent()) {
-                        return concurrent.get();
+                    Optional<Booking> existingOpt = bookingRepository.findByClientRequestId(idempotencyKey);
+                    if (existingOpt.isPresent()) {
+                        Booking existing = existingOpt.get();
+                        // 1. Cross-user collision protection: never disclose another user's booking.
+                        if (!Objects.equals(normalizeOwner(existing.getUserId()), normalizeOwner(booking.getUserId()))) {
+                            log.warn("event=idempotency_conflict reason=owner_mismatch");
+                            throw new IdempotencyConflictException();
+                        }
+                        // 2. Conflicting payload protection: compare canonical authoritative intent.
+                        if (!MessageDigest.isEqual(computeRequestFingerprint(existing), computeRequestFingerprint(booking))) {
+                            log.warn("event=idempotency_conflict reason=payload_mismatch");
+                            throw new IdempotencyConflictException();
+                        }
+                        return new SaveOutcome(existing, true, attempt);
                     }
                 }
             }
@@ -170,6 +231,10 @@ public class BookingService {
     String generateBookingId() {
         int number = 10000 + random.nextInt(90000);
         return "TRV-" + LocalDate.now(BUSINESS_ZONE).getYear() + "-" + number;
+    }
+
+    private static long nanosToMs(long nanos) {
+        return Math.max(0L, nanos / 1_000_000L);
     }
 
     private static LocalDate parseTravelDate(String value) {
@@ -186,6 +251,42 @@ public class BookingService {
         }
         String trimmed = value.trim();
         return trimmed.length() > 128 ? trimmed.substring(0, 128) : trimmed;
+    }
+
+    /**
+     * Deterministic SHA-256 fingerprint over canonical, server-validated booking intent.
+     * Independent of JSON key ordering and never persisted or exposed to clients.
+     */
+    static byte[] computeRequestFingerprint(Booking b) {
+        Pricing p = b.getPricing();
+        String canonical = String.join("|",
+                normalizeOwner(b.getUserId()),
+                normalizeField(b.getPackageId()),
+                normalizeField(b.getDestination()),
+                normalizeField(b.getTravelDate()),
+                String.valueOf(b.getTravellersCount()),
+                normalizeField(b.getRoomTierName()),
+                normalizeField(b.getPaymentMethod()),
+                String.valueOf(p == null ? 0L : Math.round(p.getBasePrice())),
+                String.valueOf(p == null ? 0L : Math.round(p.getRoomCost())),
+                String.valueOf(p == null ? 0L : Math.round(p.getInsuranceCost())),
+                String.valueOf(p == null ? 0L : Math.round(p.getDiscount())),
+                String.valueOf(p == null ? 0L : Math.round(p.getTotal()))
+        );
+        try {
+            return MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
+    }
+
+    private static String normalizeOwner(String userId) {
+        return valueOrDefault(userId, "guest-user");
+    }
+
+    private static String normalizeField(String value) {
+        return value == null ? "" : value.trim().toLowerCase(java.util.Locale.ROOT);
     }
 
     private static String valueOrDefault(String value, String fallback) {

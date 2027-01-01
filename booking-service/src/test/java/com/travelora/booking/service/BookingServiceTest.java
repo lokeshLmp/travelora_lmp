@@ -2,6 +2,7 @@ package com.travelora.booking.service;
 
 import com.travelora.booking.dto.BookingRequest;
 import com.travelora.booking.exception.BookingNotFoundException;
+import com.travelora.booking.exception.IdempotencyConflictException;
 import com.travelora.booking.exception.InvalidBookingException;
 import com.travelora.booking.model.Booking;
 import com.travelora.booking.model.Contact;
@@ -80,21 +81,113 @@ class BookingServiceTest {
     }
 
     @Test
-    void createBookingReturnsExistingRecordForDuplicateClientRequestId() {
+    void createBookingUsesInsertFirstAndReplaysOnDuplicateKey() {
+        String travelDate = LocalDate.now().plusDays(10).toString();
+        Pricing pricing = new Pricing();
+        pricing.setTotal(29998);
+
         Booking existing = new Booking();
         existing.setBookingId("TRV-2026-55555");
+        existing.setUserId("u1");
+        existing.setPackageId("p1");
+        existing.setDestination("Goa");
+        existing.setTravelDate(travelDate);
+        existing.setTravellersCount(2);
+        existing.setRoomTierName("Standard");
+        existing.setPaymentMethod("upi");
+        existing.setPricing(pricing);
         existing.setStatus("CONFIRMED");
         existing.setPaymentStatus("SIMULATED_CONFIRMED");
+
+        when(repository.save(any(Booking.class))).thenThrow(new DuplicateKeyException("dup key clientRequestId_1"));
         when(repository.findByClientRequestId("req-abc-123")).thenReturn(Optional.of(existing));
 
+        BookingRequest req = new BookingRequest("u1", "p1", "Goa Escape", "Goa", "4D/3N",
+                travelDate, 2, List.of(), "Standard", contact(), pricing, "upi", "req-abc-123");
+
+        BookingService.BookingResult result = service.createBookingWithMetrics(req);
+        assertThat(result.booking().getBookingId()).isEqualTo("TRV-2026-55555");
+        assertThat(result.idempotentReplay()).isTrue();
+        verify(repository, times(1)).save(any(Booking.class));
+        verify(repository, times(1)).findByClientRequestId("req-abc-123");
+    }
+
+    @Test
+    void createBookingRejectsCrossUserIdempotencyCollision() {
+        String travelDate = LocalDate.now().plusDays(10).toString();
+        Pricing pricing = new Pricing();
+        pricing.setTotal(29998);
+
+        Booking aliceBooking = new Booking();
+        aliceBooking.setBookingId("TRV-2026-55555");
+        aliceBooking.setUserId("alice");
+        aliceBooking.setPackageId("p1");
+        aliceBooking.setDestination("Goa");
+        aliceBooking.setTravelDate(travelDate);
+        aliceBooking.setTravellersCount(2);
+        aliceBooking.setRoomTierName("Standard");
+        aliceBooking.setPaymentMethod("upi");
+        aliceBooking.setPricing(pricing);
+
+        when(repository.save(any(Booking.class))).thenThrow(new DuplicateKeyException("dup key clientRequestId_1"));
+        when(repository.findByClientRequestId("shared-key")).thenReturn(Optional.of(aliceBooking));
+
+        BookingRequest bobReq = new BookingRequest("bob", "p1", "Goa Escape", "Goa", "4D/3N",
+                travelDate, 2, List.of(), "Standard", contact(), pricing, "upi", "shared-key");
+
+        assertThatThrownBy(() -> service.createBookingWithMetrics(bobReq))
+                .isInstanceOf(IdempotencyConflictException.class);
+    }
+
+    @Test
+    void createBookingRejectsConflictingPayloadOnSameKey() {
+        String travelDate = LocalDate.now().plusDays(10).toString();
+        Pricing pricing = new Pricing();
+        pricing.setTotal(29998);
+
+        Booking original = new Booking();
+        original.setBookingId("TRV-2026-55555");
+        original.setUserId("u1");
+        original.setPackageId("p1");
+        original.setDestination("Goa");
+        original.setTravelDate(travelDate);
+        original.setTravellersCount(2);
+        original.setRoomTierName("Standard");
+        original.setPaymentMethod("upi");
+        original.setPricing(pricing);
+
+        when(repository.save(any(Booking.class))).thenThrow(new DuplicateKeyException("dup key clientRequestId_1"));
+        when(repository.findByClientRequestId("same-user-key")).thenReturn(Optional.of(original));
+
+        BookingRequest changedDest = new BookingRequest("u1", "p1", "Dubai Luxury", "Dubai", "4D/3N",
+                travelDate, 4, List.of(), "Standard", contact(), pricing, "upi", "same-user-key");
+
+        assertThatThrownBy(() -> service.createBookingWithMetrics(changedDest))
+                .isInstanceOf(IdempotencyConflictException.class);
+    }
+
+    @Test
+    void createBookingSkipsPreInsertLookupOnFreshBooking() {
         Pricing pricing = new Pricing();
         pricing.setTotal(29998);
         BookingRequest req = new BookingRequest("u1", "p1", "Goa Escape", "Goa", "4D/3N",
-                LocalDate.now().plusDays(10).toString(), 2, List.of(), "Standard", contact(), pricing, "upi", "req-abc-123");
+                LocalDate.now().plusDays(10).toString(), 2, List.of(), "Standard", contact(), pricing, "upi", "fresh-key-1");
 
-        Booking result = service.createBooking(req);
-        assertThat(result.getBookingId()).isEqualTo("TRV-2026-55555");
-        verify(repository, times(0)).save(any(Booking.class));
+        BookingService.BookingResult result = service.createBookingWithMetrics(req);
+        assertThat(result.idempotentReplay()).isFalse();
+        assertThat(result.booking().getBookingId()).matches("TRV-\\d{4}-\\d{5}");
+        verify(repository, times(1)).save(any(Booking.class));
+        verify(repository, times(0)).findByClientRequestId(anyString());
+    }
+
+    @Test
+    void findByClientRequestIdDelegatesTrimmedKey() {
+        Booking b = new Booking();
+        b.setBookingId("TRV-2026-77777");
+        when(repository.findByClientRequestId("idem-777")).thenReturn(Optional.of(b));
+
+        assertThat(service.findByClientRequestId("  idem-777  ")).isPresent();
+        assertThat(service.findByClientRequestId("   ")).isEmpty();
     }
 
     @Test

@@ -1,9 +1,10 @@
-// Proxy from the Node.js API to the Java Spring Boot booking service.
+// Gateway proxy from Node.js API to the authoritative Java Spring Boot booking engine.
 //
 //   Browser  ->  Node  /api/java/...   ->  Java  /api/java/...
 //
-// Enforces authentication & booking ownership on read endpoints, passes through
-// idempotency keys, logs only method/path/status/latency (ZERO PII or URLs).
+// Preserves JWT verification, RBAC, booking ownership, rate limiting, and idempotency.
+// Forwards PII-free timing headers (Server-Timing, X-Booking-Engine, X-Idempotent-Replay)
+// and exposes /bookings/status/:clientRequestId for safe timeout recovery.
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const { protect, JWT_SECRET } = require('../middleware/authMiddleware');
@@ -12,6 +13,7 @@ const { createRateLimiter } = require('../middleware/rateLimit');
 const router = express.Router();
 
 const BOOKING_TIMEOUT_MS = Number(process.env.JAVA_BOOKING_TIMEOUT_MS) || 90000;
+const STATUS_TIMEOUT_MS = Number(process.env.JAVA_STATUS_TIMEOUT_MS) || 12000;
 const HEALTH_TIMEOUT_MS = Number(process.env.JAVA_HEALTH_TIMEOUT_MS) || 8000;
 
 const bookingLimiter = createRateLimiter({
@@ -20,8 +22,44 @@ const bookingLimiter = createRateLimiter({
   message: 'Too many booking attempts. Please wait a moment and try again.',
 });
 
+const statusLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 60,
+  message: 'Too many status checks. Please wait a moment and try again.',
+});
+
 const javaBaseUrl = () =>
   (process.env.JAVA_BOOKING_SERVICE_URL || 'http://localhost:8081').replace(/\/+$/, '');
+
+const INTERNAL_KEY_HEADER = 'X-Internal-Gateway-Key';
+const REQUEST_ID_SAFE_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+function gatewayHeaders(extra = {}) {
+  const secret = (process.env.INTERNAL_GATEWAY_SECRET || '').trim();
+  return secret ? { ...extra, [INTERNAL_KEY_HEADER]: secret } : { ...extra };
+}
+
+function copyTimingHeaders(upstream, res, elapsedMs) {
+  res.set('X-Booking-Upstream-Ms', String(elapsedMs));
+  for (const h of ['server-timing', 'x-booking-engine', 'x-idempotent-replay']) {
+    const val = upstream.headers.get(h);
+    if (val) res.set(h, val);
+  }
+}
+
+function tryReadJwtUser(req) {
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) return { provided: false, user: null, error: null };
+  const token = header.slice(7).trim();
+  if (!token) return { provided: true, user: null, error: 'MISSING' };
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (!decoded || !decoded.id) return { provided: true, user: null, error: 'INVALID' };
+    return { provided: true, user: { id: String(decoded.id), role: decoded.role || 'user' }, error: null };
+  } catch (err) {
+    return { provided: true, user: null, error: err && err.name === 'TokenExpiredError' ? 'EXPIRED' : 'INVALID' };
+  }
+}
 
 async function forward(res, javaPath, options = {}, timeoutMs = BOOKING_TIMEOUT_MS) {
   const startedAt = Date.now();
@@ -33,7 +71,7 @@ async function forward(res, javaPath, options = {}, timeoutMs = BOOKING_TIMEOUT_
     const body = await upstream.text();
     const elapsedMs = Date.now() - startedAt;
     console.log(`[Java Proxy] ${options.method || 'GET'} ${javaPath} -> ${upstream.status} (${elapsedMs}ms)`);
-    res.set('X-Booking-Upstream-Ms', String(elapsedMs));
+    copyTimingHeaders(upstream, res, elapsedMs);
     res.status(upstream.status);
     res.type(upstream.headers.get('content-type') || 'application/json');
     return res.send(body);
@@ -48,45 +86,27 @@ async function forward(res, javaPath, options = {}, timeoutMs = BOOKING_TIMEOUT_
       success: false,
       code: timedOut ? 'JAVA_TIMEOUT' : 'JAVA_UNREACHABLE',
       message: timedOut
-        ? 'The booking service took too long to respond (cloud hosting may be starting up). Please retry safely — duplicate bookings are prevented.'
-        : 'The booking service is currently unreachable. Your booking was not confirmed. Please try again shortly.',
+        ? "Your booking is taking a little longer than expected. We're checking its status — please don't submit another booking."
+        : "We couldn't complete your reservation right now. No booking was confirmed. Please try again shortly.",
     });
   }
 }
 
-// Create booking (guest checkout allowed; if a valid Bearer JWT is sent, userId is pinned to the token owner).
+// Create booking (guest checkout allowed; if a Bearer JWT is sent, it MUST be valid and pins userId).
 router.post('/bookings', bookingLimiter, (req, res) => {
   const payload = { ...(req.body || {}) };
-  const header = req.headers.authorization || '';
-  if (header.startsWith('Bearer ')) {
-    const token = header.slice(7).trim();
-    if (!token) {
+  const auth = tryReadJwtUser(req);
+  if (auth.provided) {
+    if (!auth.user) {
       return res.status(401).json({
         success: false,
         code: 'AUTH_INVALID',
-        message: 'Authentication token is missing. Please sign in again before confirming your booking.',
-      });
-    }
-    try {
-      const decoded = jwt.verify(token, JWT_SECRET);
-      if (!decoded || !decoded.id) {
-        return res.status(401).json({
-          success: false,
-          code: 'AUTH_INVALID',
-          message: 'Your session could not be verified. Please sign in again before confirming your booking.',
-        });
-      }
-      payload.userId = String(decoded.id);
-    } catch (err) {
-      const expired = err && err.name === 'TokenExpiredError';
-      return res.status(401).json({
-        success: false,
-        code: 'AUTH_INVALID',
-        message: expired
+        message: auth.error === 'EXPIRED'
           ? 'Your session has expired. Please sign in again before confirming your booking.'
-          : 'Your session is invalid or from an offline demo login. Please sign in again before confirming your booking.',
+          : 'Your session could not be verified. Please sign in again before confirming your booking.',
       });
     }
+    payload.userId = auth.user.id;
   } else {
     payload.userId = 'guest-user';
   }
@@ -98,9 +118,94 @@ router.post('/bookings', bookingLimiter, (req, res) => {
 
   return forward(res, '/api/java/bookings', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: gatewayHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   }, BOOKING_TIMEOUT_MS);
+});
+
+// Safe timeout/interruption recovery endpoint (declared BEFORE /bookings/:bookingId).
+router.get('/bookings/status/:clientRequestId', statusLimiter, async (req, res) => {
+  const rawKey = String(req.params.clientRequestId || '').trim();
+  if (!REQUEST_ID_SAFE_RE.test(rawKey)) {
+    return res.status(400).json({
+      success: false,
+      code: 'INVALID_REQUEST_ID',
+      message: 'Please provide a valid booking reference key.',
+    });
+  }
+
+  const auth = tryReadJwtUser(req);
+  if (auth.provided && !auth.user) {
+    return res.status(401).json({
+      success: false,
+      code: 'AUTH_INVALID',
+      message: 'Your session has expired. Please sign in again to check your booking status.',
+    });
+  }
+
+  // Unauthenticated guest recovery requires strong key entropy (e.g. UUID) to avoid guessing.
+  if (!auth.user && rawKey.length < 16) {
+    return res.status(400).json({
+      success: false,
+      code: 'INVALID_REQUEST_ID',
+      message: 'Please sign in or provide a valid booking recovery key.',
+    });
+  }
+
+  const startedAt = Date.now();
+  const javaPath = `/api/java/bookings/by-request/${encodeURIComponent(rawKey)}`;
+  try {
+    const upstream = await fetch(`${javaBaseUrl()}${javaPath}`, {
+      headers: gatewayHeaders(),
+      signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+    });
+    const elapsedMs = Date.now() - startedAt;
+    copyTimingHeaders(upstream, res, elapsedMs);
+
+    if (upstream.status === 404) {
+      return res.json({ found: false, state: 'NOT_FOUND' });
+    }
+    if (!upstream.ok) {
+      return res.status(503).json({
+        found: false,
+        state: 'PENDING_CHECK',
+        code: 'STATUS_CHECK_PENDING',
+        message: "We're still verifying your reservation status. Please wait a moment and check again.",
+      });
+    }
+
+    const booking = await upstream.json();
+    const ownerId = String(booking?.userId || 'guest-user');
+    // Enforce ownership: signed-in users & admins can see their own bookings; guest bookings allow recovery by their unique idempotency key.
+    if (ownerId !== 'guest-user') {
+      if (!auth.user || (auth.user.role !== 'admin' && auth.user.id !== ownerId)) {
+        return res.status(403).json({
+          success: false,
+          code: 'AUTH_FORBIDDEN',
+          message: 'You do not have permission to view this booking.',
+        });
+      }
+    }
+
+    console.log(`[Java Proxy] GET /api/java/bookings/by-request/[key] -> 200 (${elapsedMs}ms)`);
+    return res.json({
+      found: true,
+      state: booking?.status || 'CONFIRMED',
+      booking,
+    });
+  } catch (err) {
+    const elapsedMs = Date.now() - startedAt;
+    console.error(
+      `[Java Proxy] GET /api/java/bookings/by-request/[key] failed (${elapsedMs}ms):`,
+      err && ((err.cause && err.cause.code) || err.code || err.name)
+    );
+    return res.status(503).json({
+      found: false,
+      state: 'PENDING_CHECK',
+      code: 'STATUS_CHECK_PENDING',
+      message: "We're still verifying your reservation status. Please wait a moment and check again.",
+    });
+  }
 });
 
 // All bookings of one user (protected + ownership check; declared BEFORE /bookings/:bookingId)
@@ -108,7 +213,7 @@ router.get('/bookings/user/:userId', protect, (req, res) => {
   if (req.user.role !== 'admin' && String(req.params.userId) !== req.userId) {
     return res.status(403).json({ success: false, message: 'Forbidden: You can only view your own bookings.' });
   }
-  return forward(res, `/api/java/bookings/user/${encodeURIComponent(req.params.userId)}`, {}, 25000);
+  return forward(res, `/api/java/bookings/user/${encodeURIComponent(req.params.userId)}`, { headers: gatewayHeaders() }, 25000);
 });
 
 // Single booking by ID (protected + ownership check on response body)
@@ -117,12 +222,13 @@ router.get('/bookings/:bookingId', protect, async (req, res) => {
   const javaPath = `/api/java/bookings/${encodeURIComponent(req.params.bookingId)}`;
   try {
     const upstream = await fetch(`${javaBaseUrl()}${javaPath}`, {
+      headers: gatewayHeaders(),
       signal: AbortSignal.timeout(25000),
     });
     const text = await upstream.text();
     const elapsedMs = Date.now() - startedAt;
     console.log(`[Java Proxy] GET ${javaPath} -> ${upstream.status} (${elapsedMs}ms)`);
-    res.set('X-Booking-Upstream-Ms', String(elapsedMs));
+    copyTimingHeaders(upstream, res, elapsedMs);
 
     if (upstream.ok) {
       let parsed = null;
@@ -145,13 +251,13 @@ router.get('/bookings/:bookingId', protect, async (req, res) => {
       success: false,
       code: timedOut ? 'JAVA_TIMEOUT' : 'JAVA_UNREACHABLE',
       message: timedOut
-        ? 'The booking service took too long to respond.'
-        : 'The booking service is currently unreachable.',
+        ? 'Your trip details are taking a little longer than expected. Please try again.'
+        : 'Unable to load your reservation right now. Please try again shortly.',
     });
   }
 });
 
-// Fast health checks (never block for 60s)
+// Lightweight health checks (fast timeouts; never block checkout).
 router.get('/health', (req, res) => forward(res, '/api/java/health', {}, HEALTH_TIMEOUT_MS));
 router.get('/health/db', (req, res) => forward(res, '/api/java/health/db', {}, HEALTH_TIMEOUT_MS));
 

@@ -1,6 +1,8 @@
 const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
+const { JWT_SECRET } = require('../middleware/authMiddleware');
 
 const ALLOWED_PAYMENT_METHODS = new Set(['upi', 'card', 'netbanking']);
 const ALLOWED_DISCOUNTS = new Set([0, 500, 1000]);
@@ -12,6 +14,51 @@ const generateBookingId = () => {
   const randomNum = 10000 + crypto.randomInt(90000);
   return `TRV-${year}-${randomNum}`;
 };
+
+function normalizeField(v) {
+  return v == null ? '' : String(v).trim().toLowerCase();
+}
+
+function computeRequestFingerprint(b) {
+  const p = b.pricing || {};
+  const canonical = [
+    String(b.userId || 'guest-user').trim(),
+    normalizeField(b.packageId),
+    normalizeField(b.destination),
+    normalizeField(b.travelDate),
+    String(Number(b.travellersCount) || 0),
+    normalizeField(b.roomTierName),
+    normalizeField(b.paymentMethod),
+    String(Math.round(Number(p.basePrice) || 0)),
+    String(Math.round(Number(p.roomCost) || 0)),
+    String(Math.round(Number(p.insuranceCost) || 0)),
+    String(Math.round(Number(p.discount) || 0)),
+    String(Math.round(Number(p.total) || 0)),
+  ].join('|');
+  return crypto.createHash('sha256').update(canonical, 'utf8').digest();
+}
+
+function isMatchingIdempotentBooking(existing, candidate) {
+  if (String(existing.userId || 'guest-user').trim() !== String(candidate.userId || 'guest-user').trim()) {
+    return false;
+  }
+  return crypto.timingSafeEqual(computeRequestFingerprint(existing), computeRequestFingerprint(candidate));
+}
+
+function resolveOptionalUser(req) {
+  if (req.userId) return { ok: true, userId: String(req.userId) };
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) return { ok: true, userId: 'guest-user' };
+  const token = header.slice(7).trim();
+  if (!token) return { ok: false, message: 'Authentication token is missing.' };
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (!decoded || !decoded.id) return { ok: false, message: 'Your session could not be verified.' };
+    return { ok: true, userId: String(decoded.id) };
+  } catch {
+    return { ok: false, message: 'Your session is invalid or has expired. Please sign in again.' };
+  }
+}
 
 function computeAuthoritativePricing(pricing, travellersCount) {
   if (!pricing || typeof pricing !== 'object') {
@@ -83,22 +130,14 @@ exports.createBooking = async (req, res) => {
       });
     }
 
+    const authOwner = resolveOptionalUser(req);
+    if (!authOwner.ok) {
+      return res.status(401).json({ success: false, code: 'AUTH_INVALID', message: authOwner.message });
+    }
+
     const idempKey = typeof clientRequestId === 'string' && clientRequestId.trim()
       ? clientRequestId.trim().slice(0, 128)
       : undefined;
-
-    if (idempKey) {
-      const existing = await Booking.findOne({ clientRequestId: idempKey });
-      if (existing) {
-        return res.status(200).json({
-          success: true,
-          idempotentReplay: true,
-          bookingId: existing.bookingId,
-          status: existing.status,
-          booking: existing,
-        });
-      }
-    }
 
     const count = Number(travellersCount);
     if (!destination || !travelDate || !Number.isInteger(count) || count < 1 || count > 50) {
@@ -134,7 +173,7 @@ exports.createBooking = async (req, res) => {
       return res.status(400).json({ success: false, message: pricingResult.error });
     }
 
-    const resolvedUserId = req.userId || userId || 'guest-user';
+    const resolvedUserId = authOwner.userId;
 
     const bookingData = {
       bookingId: generateBookingId(),
@@ -161,6 +200,7 @@ exports.createBooking = async (req, res) => {
       createdAt: new Date(),
     };
 
+    req._validatedBookingData = bookingData;
     const created = await Booking.create(bookingData);
     return res.status(201).json({
       success: true,
@@ -170,12 +210,18 @@ exports.createBooking = async (req, res) => {
     });
   } catch (error) {
     if (error && error.code === 11000) {
-      const idempKey = typeof req.body?.clientRequestId === 'string' && req.body.clientRequestId.trim()
-        ? req.body.clientRequestId.trim().slice(0, 128)
-        : undefined;
+      const candidate = req._validatedBookingData;
+      const idempKey = candidate?.clientRequestId;
       if (idempKey) {
         const existing = await Booking.findOne({ clientRequestId: idempKey }).catch(() => null);
         if (existing) {
+          if (!isMatchingIdempotentBooking(existing, candidate)) {
+            return res.status(409).json({
+              success: false,
+              code: 'IDEMPOTENCY_KEY_CONFLICT',
+              message: 'This booking request key has already been used for a different reservation.',
+            });
+          }
           return res.status(200).json({
             success: true,
             idempotentReplay: true,
@@ -187,8 +233,8 @@ exports.createBooking = async (req, res) => {
       }
       return res.status(409).json({
         success: false,
-        code: 'DUPLICATE_BOOKING',
-        message: 'A duplicate booking request was detected. Please check My Trips before retrying.',
+        code: 'IDEMPOTENCY_KEY_CONFLICT',
+        message: 'This booking request key has already been used for a different reservation.',
       });
     }
     console.error('[Travelora Booking] createBooking error:', error && (error.name || 'Error'));

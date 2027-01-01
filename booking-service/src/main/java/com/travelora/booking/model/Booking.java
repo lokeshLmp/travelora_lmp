@@ -1,6 +1,7 @@
 package com.travelora.booking.model;
 
 import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
@@ -8,6 +9,7 @@ import java.time.Instant;
 import java.util.List;
 
 @Document(collection = "bookings")
+@CompoundIndex(name = "userId_createdAt_desc", def = "{'userId': 1, 'createdAt': -1}")
 public class Booking {
 
     @Id

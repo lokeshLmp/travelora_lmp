@@ -1,6 +1,7 @@
 package com.travelora.booking.controller;
 
 import com.travelora.booking.dto.BookingRequest;
+import com.travelora.booking.exception.BookingNotFoundException;
 import com.travelora.booking.model.Booking;
 import com.travelora.booking.service.BookingService;
 import jakarta.validation.Valid;
@@ -16,9 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * REST controller for the Java booking API.
- * It only handles HTTP concerns; all business logic lives in BookingService.
- * Errors are converted to JSON by GlobalExceptionHandler.
+ * REST controller for the authoritative Java booking engine.
+ * Emits PII-free Server-Timing headers and exposes idempotency-key status recovery.
  */
 @RestController
 @RequestMapping("/api/java/bookings")
@@ -30,20 +30,36 @@ public class BookingController {
         this.bookingService = bookingService;
     }
 
-    // POST /api/java/bookings  -> validates, saves and returns the new booking (201)
     @PostMapping
     public ResponseEntity<Booking> createBooking(@Valid @RequestBody BookingRequest request) {
-        Booking savedBooking = bookingService.createBooking(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(savedBooking);
+        BookingService.BookingResult result = bookingService.createBookingWithMetrics(request);
+        HttpStatus status = result.idempotentReplay() ? HttpStatus.OK : HttpStatus.CREATED;
+        String serverTiming = String.format(
+                "validation;dur=%d, db;dur=%d, total;dur=%d",
+                result.validationMs(), result.dbMs(), result.totalMs()
+        );
+        return ResponseEntity.status(status)
+                .header("Server-Timing", serverTiming)
+                .header("X-Booking-Engine", "travelora-java")
+                .header("X-Idempotent-Replay", String.valueOf(result.idempotentReplay()))
+                .body(result.booking());
     }
 
-    // GET /api/java/bookings/{bookingId}  -> one booking, or 404
+    // Recovery lookup by idempotency key (clientRequestId) so interrupted requests never double-book.
+    @GetMapping("/by-request/{clientRequestId}")
+    public ResponseEntity<Booking> getByClientRequestId(@PathVariable String clientRequestId) {
+        Booking booking = bookingService.findByClientRequestId(clientRequestId)
+                .orElseThrow(() -> new BookingNotFoundException(clientRequestId));
+        return ResponseEntity.ok()
+                .header("X-Booking-Engine", "travelora-java")
+                .body(booking);
+    }
+
     @GetMapping("/{bookingId}")
     public ResponseEntity<Booking> getBooking(@PathVariable String bookingId) {
         return ResponseEntity.ok(bookingService.getBookingById(bookingId));
     }
 
-    // GET /api/java/bookings/user/{userId}  -> all bookings of a user, newest first (empty list if none)
     @GetMapping("/user/{userId}")
     public ResponseEntity<List<Booking>> getUserBookings(@PathVariable String userId) {
         return ResponseEntity.ok(bookingService.getBookingsByUser(userId));
