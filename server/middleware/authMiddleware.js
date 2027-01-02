@@ -6,13 +6,29 @@ const DEV_FALLBACK_SECRET = 'travelora_local_dev_only_jwt_secret';
 const PLACEHOLDER_SECRETS = new Set([
   DEV_FALLBACK_SECRET,
   'replace_with_a_long_random_secret',
+  'replace_with_a_long_random_secret_min_32_chars',
+  'replace_with_a_long_random_internal_secret',
   'your_jwt_secret',
+  'your-jwt-secret',
+  'your_secret_here',
   'changeme',
+  'change_me',
   'secret',
+  'test_secret',
 ]);
+const PLACEHOLDER_PREFIXES = ['replace_with_', 'replace-with-', 'changeme', 'change_me'];
 const MIN_PROD_JWT_SECRET_LENGTH = 32;
 const ALLOWED_ROLES = new Set(['user', 'admin']);
 const ALLOWED_JWT_ALGORITHMS = ['HS256'];
+
+function isWeakOrPlaceholderSecret(value, minLength = MIN_PROD_JWT_SECRET_LENGTH) {
+  if (typeof value !== 'string') return true;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length < minLength) return true;
+  const lower = trimmed.toLowerCase();
+  if (PLACEHOLDER_SECRETS.has(lower)) return true;
+  return PLACEHOLDER_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
 
 const configuredSecret = (process.env.JWT_SECRET || '').trim();
 const isProduction = () => process.env.NODE_ENV === 'production';
@@ -20,16 +36,10 @@ const isProduction = () => process.env.NODE_ENV === 'production';
 // Strict opt-in non-production demo mode. Always false when NODE_ENV=production.
 const isDemoAuthEnabled = () => !isProduction() && process.env.ALLOW_DEMO_AUTH === 'true';
 
-if (isProduction()) {
-  if (
-    !configuredSecret ||
-    configuredSecret.length < MIN_PROD_JWT_SECRET_LENGTH ||
-    PLACEHOLDER_SECRETS.has(configuredSecret)
-  ) {
-    throw new Error(
-      '[Travelora Security] FATAL: JWT_SECRET must be set to a strong secret (minimum 32 characters) when NODE_ENV=production.'
-    );
-  }
+if (isProduction() && isWeakOrPlaceholderSecret(configuredSecret, MIN_PROD_JWT_SECRET_LENGTH)) {
+  throw new Error(
+    '[Travelora Security] FATAL: JWT_SECRET must be set to a strong secret (minimum 32 characters) when NODE_ENV=production.'
+  );
 }
 
 // Local development / test fallback only (never reachable in production).
@@ -199,15 +209,21 @@ const protect = async (req, res, next) => {
   }
 };
 
+// Centralized check ensuring administrator privileges come only from a live, active MongoDB user.
+function isLiveDbAdmin(user) {
+  return Boolean(
+    user &&
+    typeof user === 'object' &&
+    user._id &&
+    user.isDemo !== true &&
+    user.active !== false &&
+    user.role === 'admin'
+  );
+}
+
 // Administrator authorization strictly requires a live, active, database-backed admin account.
 const adminOnly = (req, res, next) => {
-  if (
-    req.user &&
-    !req.user.isDemo &&
-    req.user._id &&
-    req.user.active !== false &&
-    req.user.role === 'admin'
-  ) {
+  if (isLiveDbAdmin(req.user)) {
     return next();
   }
   return res.status(403).json({ success: false, message: 'Forbidden: Administrator access required.' });
@@ -216,6 +232,8 @@ const adminOnly = (req, res, next) => {
 module.exports = {
   protect,
   adminOnly,
+  isLiveDbAdmin,
+  isWeakOrPlaceholderSecret,
   verifyAndLoadUser,
   resolveRequestAuth,
   isDemoAuthEnabled,

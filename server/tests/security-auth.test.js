@@ -19,6 +19,7 @@ const Booking = require(path.join(SERVER_DIR, 'models', 'Booking'));
 const Review = require(path.join(SERVER_DIR, 'models', 'Review'));
 
 const STRONG_SECRET = crypto.randomBytes(32).toString('hex');
+const STRONG_GATEWAY_SECRET = crypto.randomBytes(32).toString('hex');
 const WRONG_SECRET = crypto.randomBytes(32).toString('hex');
 const TEMP_DB_NAME = `travelora_sec_test_${Date.now()}`;
 const MONGO_BASE = process.env.TEST_MONGO_BASE_URI || 'mongodb://127.0.0.1:27017';
@@ -140,9 +141,11 @@ async function run() {
     assert.match(r.stderr, /JWT_SECRET/);
   });
 
-  await test('A3: Production startup fails when JWT_SECRET is a known placeholder', () => {
-    const r = testAuthMiddlewareThrows({ NODE_ENV: 'production', JWT_SECRET: 'replace_with_a_long_random_secret' });
-    assert.strictEqual(r.threw, true);
+  await test('A3: Production startup fails when JWT_SECRET is an old or new placeholder', () => {
+    for (const p of ['replace_with_a_long_random_secret', 'replace_with_a_long_random_secret_min_32_chars', 'replace_with_anything_custom_32_characters_long']) {
+      const r = testAuthMiddlewareThrows({ NODE_ENV: 'production', JWT_SECRET: p });
+      assert.strictEqual(r.threw, true, `Expected rejection for placeholder ${p}`);
+    }
   });
 
   await test('A4: Production startup succeeds with strong 32+ char JWT_SECRET', () => {
@@ -158,6 +161,7 @@ async function run() {
     NODE_ENV: 'production',
     MONGODB_URI: MONGO_URI,
     JWT_SECRET: STRONG_SECRET,
+    INTERNAL_GATEWAY_SECRET: STRONG_GATEWAY_SECRET,
     JAVA_BOOKING_SERVICE_URL: 'http://127.0.0.1:59999', // unreachable stub for fast failure
     ALLOW_DEMO_AUTH: 'true', // must STILL be ignored in production!
     DEMO_USER_EMAIL: DEMO_DEV_EMAIL,
@@ -563,6 +567,7 @@ async function run() {
     NODE_ENV: 'production',
     MONGODB_URI: 'mongodb://127.0.0.1:59998/nonexistent_db',
     JWT_SECRET: STRONG_SECRET,
+    INTERNAL_GATEWAY_SECRET: STRONG_GATEWAY_SECRET,
     ALLOW_DEMO_AUTH: 'true',
     DEMO_USER_EMAIL: DEMO_DEV_EMAIL,
     DEMO_USER_PASSWORD: DEMO_DEV_PASS,

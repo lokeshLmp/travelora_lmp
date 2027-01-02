@@ -2,6 +2,24 @@ const mongoose = require('mongoose');
 const Review = require('../models/Review');
 const demoData = require('../data/demoData.json');
 
+const NAME_MIN = 2;
+const NAME_MAX = 100;
+const DEST_MIN = 2;
+const DEST_MAX = 100;
+const COMMENT_MIN = 5;
+const COMMENT_MAX = 1000;
+
+function parseStrictRating(raw) {
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) && raw >= 1 && raw <= 5 ? raw : null;
+  }
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+    const n = Number(raw.trim());
+    return Number.isInteger(n) && n >= 1 && n <= 5 ? n : null;
+  }
+  return null;
+}
+
 exports.getReviews = async (req, res) => {
   try {
     if (mongoose.connection.readyState === 1) {
@@ -18,16 +36,59 @@ exports.getReviews = async (req, res) => {
 
 exports.createReview = async (req, res) => {
   try {
-    const { name, rating, destination, comment } = req.body || {};
-    const cleanName = typeof name === 'string' ? name.trim().slice(0, 100) : '';
-    const cleanDest = typeof destination === 'string' && destination.trim() ? destination.trim().slice(0, 100) : 'General Trip';
-    const cleanComment = typeof comment === 'string' ? comment.trim().slice(0, 1000) : '';
-    const numericRating = Number(rating);
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ success: false, message: 'Invalid review payload.' });
+    }
 
-    if (cleanName.length < 2 || cleanComment.length < 5 || !Number.isFinite(numericRating) || numericRating < 1 || numericRating > 5) {
+    const { name, rating, destination, comment } = req.body;
+
+    if (typeof name !== 'string' || typeof comment !== 'string') {
       return res.status(400).json({
         success: false,
-        message: 'Name (min 2 chars), rating (1–5), and review comment (min 5 chars) are required.',
+        message: 'Name and review comment must be text values.',
+      });
+    }
+
+    const cleanName = name.trim();
+    const cleanComment = comment.trim();
+    if (cleanName.length < NAME_MIN || cleanName.length > NAME_MAX) {
+      return res.status(400).json({
+        success: false,
+        message: `Name must be between ${NAME_MIN} and ${NAME_MAX} characters.`,
+      });
+    }
+    if (cleanComment.length < COMMENT_MIN || cleanComment.length > COMMENT_MAX) {
+      return res.status(400).json({
+        success: false,
+        message: `Comment must be between ${COMMENT_MIN} and ${COMMENT_MAX} characters.`,
+      });
+    }
+
+    let cleanDest = 'General Trip';
+    if (destination !== undefined) {
+      if (typeof destination !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Destination must be a text value.',
+        });
+      }
+      const trimmedDest = destination.trim();
+      if (trimmedDest.length > 0) {
+        if (trimmedDest.length < DEST_MIN || trimmedDest.length > DEST_MAX) {
+          return res.status(400).json({
+            success: false,
+            message: `Destination must be between ${DEST_MIN} and ${DEST_MAX} characters.`,
+          });
+        }
+        cleanDest = trimmedDest;
+      }
+    }
+
+    const parsedRating = parseStrictRating(rating);
+    if (parsedRating === null) {
+      return res.status(400).json({
+        success: false,
+        message: 'Rating must be an integer between 1 and 5.',
       });
     }
 
@@ -38,9 +99,10 @@ exports.createReview = async (req, res) => {
       });
     }
 
+    // Explicitly allowlisted fields only — unexpected properties are never persisted.
     const reviewData = {
       name: cleanName,
-      rating: Math.round(numericRating),
+      rating: parsedRating,
       destination: cleanDest,
       comment: cleanComment,
       avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80',

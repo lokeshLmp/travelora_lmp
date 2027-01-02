@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
-const { resolveRequestAuth } = require('../middleware/authMiddleware');
+const { resolveRequestAuth, isLiveDbAdmin } = require('../middleware/authMiddleware');
 
 const ALLOWED_PAYMENT_METHODS = new Set(['upi', 'card', 'netbanking']);
 const ALLOWED_DISCOUNTS = new Set([0, 500, 1000]);
@@ -253,7 +253,7 @@ exports.getBookingById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Booking not found.' });
     }
     // Enforce ownership: only the booking owner or an admin may view private booking details.
-    if (req.user.role !== 'admin' && String(booking.userId) !== req.userId) {
+    if (!isLiveDbAdmin(req.user) && String(booking.userId) !== req.userId) {
       return res.status(403).json({ success: false, message: 'Forbidden: You do not have access to this booking.' });
     }
     return res.json({ success: true, data: booking });
@@ -265,7 +265,7 @@ exports.getBookingById = async (req, res) => {
 exports.getUserBookings = async (req, res) => {
   try {
     const { userId } = req.params;
-    if (req.user.role !== 'admin' && String(userId) !== req.userId) {
+    if (!isLiveDbAdmin(req.user) && String(userId) !== req.userId) {
       return res.status(403).json({ success: false, message: 'Forbidden: You can only view your own bookings.' });
     }
     if (mongoose.connection.readyState !== 1) {

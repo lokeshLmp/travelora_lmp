@@ -6,7 +6,7 @@
 // Forwards PII-free timing headers (Server-Timing, X-Booking-Engine, X-Idempotent-Replay)
 // and exposes /bookings/status/:clientRequestId for safe timeout recovery.
 const express = require('express');
-const { protect, resolveRequestAuth } = require('../middleware/authMiddleware');
+const { protect, resolveRequestAuth, isLiveDbAdmin, isWeakOrPlaceholderSecret } = require('../middleware/authMiddleware');
 const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
@@ -32,6 +32,14 @@ const javaBaseUrl = () =>
 
 const INTERNAL_KEY_HEADER = 'X-Internal-Gateway-Key';
 const REQUEST_ID_SAFE_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const MIN_GATEWAY_SECRET_LENGTH = 32;
+
+const startupGatewaySecret = (process.env.INTERNAL_GATEWAY_SECRET || '').trim();
+if (process.env.NODE_ENV === 'production' && isWeakOrPlaceholderSecret(startupGatewaySecret, MIN_GATEWAY_SECRET_LENGTH)) {
+  throw new Error(
+    '[Travelora Security] FATAL: INTERNAL_GATEWAY_SECRET must be set to a strong secret (minimum 32 characters) when NODE_ENV=production.'
+  );
+}
 
 function gatewayHeaders(extra = {}) {
   const secret = (process.env.INTERNAL_GATEWAY_SECRET || '').trim();
@@ -60,7 +68,13 @@ async function tryReadJwtUser(req) {
   }
   return {
     provided: true,
-    user: { id: auth.userId, role: auth.user.role, isDemo: Boolean(auth.user.isDemo) },
+    user: {
+      id: auth.userId,
+      _id: auth.user._id,
+      role: auth.user.role,
+      active: auth.user.active,
+      isDemo: Boolean(auth.user.isDemo),
+    },
     error: null,
     status: 200,
   };
@@ -183,8 +197,7 @@ router.get('/bookings/status/:clientRequestId', statusLimiter, async (req, res) 
     const ownerId = String(booking?.userId || 'guest-user');
     // Enforce ownership: signed-in users & admins can see their own bookings; guest bookings allow recovery by their unique idempotency key.
     if (ownerId !== 'guest-user') {
-      const isLiveAdmin = Boolean(auth.user && !auth.user.isDemo && auth.user.role === 'admin');
-      if (!auth.user || (!isLiveAdmin && auth.user.id !== ownerId)) {
+      if (!auth.user || (!isLiveDbAdmin(auth.user) && auth.user.id !== ownerId)) {
         return res.status(403).json({
           success: false,
           code: 'AUTH_FORBIDDEN',
@@ -216,7 +229,7 @@ router.get('/bookings/status/:clientRequestId', statusLimiter, async (req, res) 
 
 // All bookings of one user (protected + ownership check; declared BEFORE /bookings/:bookingId)
 router.get('/bookings/user/:userId', protect, (req, res) => {
-  if (req.user.role !== 'admin' && String(req.params.userId) !== req.userId) {
+  if (!isLiveDbAdmin(req.user) && String(req.params.userId) !== req.userId) {
     return res.status(403).json({ success: false, message: 'Forbidden: You can only view your own bookings.' });
   }
   return forward(res, `/api/java/bookings/user/${encodeURIComponent(req.params.userId)}`, { headers: gatewayHeaders() }, 25000);
@@ -242,8 +255,7 @@ router.get('/bookings/:bookingId', protect, async (req, res) => {
       if (!parsed || typeof parsed !== 'object') {
         return res.status(502).json({ success: false, code: 'UPSTREAM_INVALID', message: 'Unable to load your reservation right now.' });
       }
-      const isLiveAdmin = Boolean(req.user && !req.user.isDemo && req.user._id && req.user.role === 'admin');
-      if (!isLiveAdmin && String(parsed.userId) !== req.userId) {
+      if (!isLiveDbAdmin(req.user) && String(parsed.userId) !== req.userId) {
         return res.status(403).json({ success: false, message: 'Forbidden: You do not have access to this booking.' });
       }
     }
