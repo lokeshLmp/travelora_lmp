@@ -387,6 +387,9 @@ Travelora incorporates backend safeguards designed to protect booking operations
 - Structured exception handling.
 - No database credentials embedded in frontend code.
 - Booking recovery and status verification.
+- Database-backed authentication and role-based access control (no hardcoded credentials or demo administrator accounts).
+- Strict HS256 JWT validation with required expiration/claims, active database user verification, and production startup failure if `JWT_SECRET` is missing or under 32 characters.
+- Optional traveler-only demo mode is disabled by default and unconditionally rejected when `NODE_ENV=production`.
 
 > Payment processing is currently simulated for academic demonstration purposes. Travelora does not claim to process real financial transactions.
 

@@ -18,7 +18,7 @@ const connectDB = async () => {
     return;
   }
   const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/travelora';
-  console.log(`Connecting to database for seeding: ${uri}`);
+  console.log('Connecting to database for seeding: ' + uri.replace(/mongodb(\+srv)?:\/\/[^@]+@/i, 'mongodb$1://[redacted]@'));
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
 };
 
@@ -60,6 +60,16 @@ const generateRooms = (basePrice) => {
 
 const seedData = async () => {
   try {
+    if (process.env.NODE_ENV === 'production' && process.env.ALLOW_SEED_IN_PRODUCTION !== 'true') {
+      throw new Error('Refusing to run destructive seed script in production without ALLOW_SEED_IN_PRODUCTION=true.');
+    }
+    const adminEmail = (process.env.SEED_ADMIN_EMAIL || '').trim().toLowerCase();
+    const adminPassword = process.env.SEED_ADMIN_PASSWORD || '';
+    const userEmail = (process.env.SEED_USER_EMAIL || '').trim().toLowerCase();
+    const userPassword = process.env.SEED_USER_PASSWORD || '';
+    if (!adminEmail || adminPassword.length < 10 || !userEmail || userPassword.length < 10) {
+      throw new Error('Set SEED_ADMIN_EMAIL, SEED_ADMIN_PASSWORD (min 10 chars), SEED_USER_EMAIL, and SEED_USER_PASSWORD (min 10 chars) before running seedData.');
+    }
     await connectDB();
     console.log('Clearing old data from collection sheets...');
 
@@ -76,8 +86,8 @@ const seedData = async () => {
     console.log('Seeding Users...');
     const adminUser = await User.create({
       name: 'System Admin',
-      email: 'admin@travelora.com',
-      password: 'admin123', // Will be hashed by mongoose pre-save
+      email: adminEmail,
+      password: adminPassword, // Will be hashed by mongoose pre-save
       phone: '+91 9988776655',
       role: 'admin',
       preferences: {
@@ -89,8 +99,8 @@ const seedData = async () => {
 
     const standardUser = await User.create({
       name: 'Lokesh Traveler',
-      email: 'user@travelora.com',
-      password: 'user123',
+      email: userEmail,
+      password: userPassword,
       phone: '+91 8877665544',
       role: 'user',
       preferences: {

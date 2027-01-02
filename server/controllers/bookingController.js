@@ -1,8 +1,7 @@
 const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
-const { JWT_SECRET } = require('../middleware/authMiddleware');
+const { resolveRequestAuth, isLiveDbAdmin } = require('../middleware/authMiddleware');
 
 const ALLOWED_PAYMENT_METHODS = new Set(['upi', 'card', 'netbanking']);
 const ALLOWED_DISCOUNTS = new Set([0, 500, 1000]);
@@ -45,19 +44,12 @@ function isMatchingIdempotentBooking(existing, candidate) {
   return crypto.timingSafeEqual(computeRequestFingerprint(existing), computeRequestFingerprint(candidate));
 }
 
-function resolveOptionalUser(req) {
+async function resolveOptionalUser(req) {
   if (req.userId) return { ok: true, userId: String(req.userId) };
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) return { ok: true, userId: 'guest-user' };
-  const token = header.slice(7).trim();
-  if (!token) return { ok: false, message: 'Authentication token is missing.' };
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET);
-    if (!decoded || !decoded.id) return { ok: false, message: 'Your session could not be verified.' };
-    return { ok: true, userId: String(decoded.id) };
-  } catch {
-    return { ok: false, message: 'Your session is invalid or has expired. Please sign in again.' };
-  }
+  const auth = await resolveRequestAuth(req);
+  if (!auth.provided) return { ok: true, userId: 'guest-user' };
+  if (!auth.ok) return { ok: false, status: auth.status || 401, message: auth.message };
+  return { ok: true, userId: auth.userId };
 }
 
 function computeAuthoritativePricing(pricing, travellersCount) {
@@ -130,9 +122,13 @@ exports.createBooking = async (req, res) => {
       });
     }
 
-    const authOwner = resolveOptionalUser(req);
+    const authOwner = await resolveOptionalUser(req);
     if (!authOwner.ok) {
-      return res.status(401).json({ success: false, code: 'AUTH_INVALID', message: authOwner.message });
+      return res.status(authOwner.status || 401).json({
+        success: false,
+        code: authOwner.status === 503 ? 'AUTH_UNAVAILABLE' : 'AUTH_INVALID',
+        message: authOwner.message,
+      });
     }
 
     const idempKey = typeof clientRequestId === 'string' && clientRequestId.trim()
@@ -257,7 +253,7 @@ exports.getBookingById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Booking not found.' });
     }
     // Enforce ownership: only the booking owner or an admin may view private booking details.
-    if (req.user.role !== 'admin' && String(booking.userId) !== req.userId) {
+    if (!isLiveDbAdmin(req.user) && String(booking.userId) !== req.userId) {
       return res.status(403).json({ success: false, message: 'Forbidden: You do not have access to this booking.' });
     }
     return res.json({ success: true, data: booking });
@@ -269,7 +265,7 @@ exports.getBookingById = async (req, res) => {
 exports.getUserBookings = async (req, res) => {
   try {
     const { userId } = req.params;
-    if (req.user.role !== 'admin' && String(userId) !== req.userId) {
+    if (!isLiveDbAdmin(req.user) && String(userId) !== req.userId) {
       return res.status(403).json({ success: false, message: 'Forbidden: You can only view your own bookings.' });
     }
     if (mongoose.connection.readyState !== 1) {
