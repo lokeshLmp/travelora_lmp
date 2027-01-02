@@ -482,14 +482,19 @@ export const api = {
         const data = await res.json();
         return data;
       }
-      if (res.status === 400 || res.status === 401) {
-        const errData = await res.json().catch(() => ({}));
-        return { success: false, message: errData.message || 'Could not update profile.' };
-      }
+      const errData = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        status: res.status,
+        message: errData.message || 'Could not update profile. Please try again shortly.',
+      };
     } catch {
-      // Offline / static host: allow local profile persistence
+      return {
+        success: false,
+        code: 'PROFILE_UNREACHABLE',
+        message: 'Unable to reach the server to save your profile. Please try again.',
+      };
     }
-    return { success: true, user: updatedData, localOnly: true };
   },
 
   getMe: async () => {

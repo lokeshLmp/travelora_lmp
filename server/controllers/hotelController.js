@@ -1,3 +1,4 @@
+const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const Hotel = require('../models/Hotel');
 const demoData = require('../data/demoData.json');
 
@@ -6,13 +7,13 @@ exports.getHotels = async (req, res) => {
     const { destination, maxPrice, rating, search } = req.query;
     try {
       let filter = {};
-      if (destination) filter.destination = new RegExp(destination, 'i');
+      if (destination) filter.destination = new RegExp(escapeRegex(destination), 'i');
       if (maxPrice) filter.pricePerNight = { $lte: Number(maxPrice) };
       if (rating) filter.rating = { $gte: Number(rating) };
       if (search) {
         filter.$or = [
-          { name: new RegExp(search, 'i') },
-          { location: new RegExp(search, 'i') }
+          { name: new RegExp(escapeRegex(search), 'i') },
+          { location: new RegExp(escapeRegex(search), 'i') }
         ];
       }
       const hotels = await Hotel.find(filter);
@@ -38,7 +39,7 @@ exports.getHotels = async (req, res) => {
     }
     return res.json({ success: true, data: result });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: 'Could not load hotels.' });
   }
 };
 
@@ -54,6 +55,6 @@ exports.getHotelById = async (req, res) => {
     if (found) return res.json({ success: true, data: found });
     return res.status(404).json({ success: false, message: 'Hotel not found' });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: 'Could not load hotels.' });
   }
 };

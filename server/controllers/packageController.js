@@ -1,3 +1,4 @@
+const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const Package = require('../models/Package');
 const demoData = require('../data/demoData.json');
 
@@ -6,13 +7,13 @@ exports.getPackages = async (req, res) => {
     const { destination, category, maxPrice, search } = req.query;
     try {
       let filter = {};
-      if (destination) filter.destination = new RegExp(destination, 'i');
-      if (category && category !== 'All') filter.category = new RegExp(category, 'i');
+      if (destination) filter.destination = new RegExp(escapeRegex(destination), 'i');
+      if (category && category !== 'All') filter.category = new RegExp(escapeRegex(category), 'i');
       if (maxPrice) filter.price = { $lte: Number(maxPrice) };
       if (search) {
         filter.$or = [
-          { title: new RegExp(search, 'i') },
-          { destination: new RegExp(search, 'i') }
+          { title: new RegExp(escapeRegex(search), 'i') },
+          { destination: new RegExp(escapeRegex(search), 'i') }
         ];
       }
       const packages = await Package.find(filter);
@@ -38,7 +39,7 @@ exports.getPackages = async (req, res) => {
     }
     return res.json({ success: true, data: result });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: 'Could not load packages.' });
   }
 };
 
@@ -54,6 +55,6 @@ exports.getPackageById = async (req, res) => {
     if (found) return res.json({ success: true, data: found });
     return res.status(404).json({ success: false, message: 'Package not found' });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: 'Could not load packages.' });
   }
 };

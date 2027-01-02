@@ -1,8 +1,7 @@
 const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
-const { JWT_SECRET } = require('../middleware/authMiddleware');
+const { resolveRequestAuth } = require('../middleware/authMiddleware');
 
 const ALLOWED_PAYMENT_METHODS = new Set(['upi', 'card', 'netbanking']);
 const ALLOWED_DISCOUNTS = new Set([0, 500, 1000]);
@@ -45,19 +44,12 @@ function isMatchingIdempotentBooking(existing, candidate) {
   return crypto.timingSafeEqual(computeRequestFingerprint(existing), computeRequestFingerprint(candidate));
 }
 
-function resolveOptionalUser(req) {
+async function resolveOptionalUser(req) {
   if (req.userId) return { ok: true, userId: String(req.userId) };
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) return { ok: true, userId: 'guest-user' };
-  const token = header.slice(7).trim();
-  if (!token) return { ok: false, message: 'Authentication token is missing.' };
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET);
-    if (!decoded || !decoded.id) return { ok: false, message: 'Your session could not be verified.' };
-    return { ok: true, userId: String(decoded.id) };
-  } catch {
-    return { ok: false, message: 'Your session is invalid or has expired. Please sign in again.' };
-  }
+  const auth = await resolveRequestAuth(req);
+  if (!auth.provided) return { ok: true, userId: 'guest-user' };
+  if (!auth.ok) return { ok: false, status: auth.status || 401, message: auth.message };
+  return { ok: true, userId: auth.userId };
 }
 
 function computeAuthoritativePricing(pricing, travellersCount) {
@@ -130,9 +122,13 @@ exports.createBooking = async (req, res) => {
       });
     }
 
-    const authOwner = resolveOptionalUser(req);
+    const authOwner = await resolveOptionalUser(req);
     if (!authOwner.ok) {
-      return res.status(401).json({ success: false, code: 'AUTH_INVALID', message: authOwner.message });
+      return res.status(authOwner.status || 401).json({
+        success: false,
+        code: authOwner.status === 503 ? 'AUTH_UNAVAILABLE' : 'AUTH_INVALID',
+        message: authOwner.message,
+      });
     }
 
     const idempKey = typeof clientRequestId === 'string' && clientRequestId.trim()

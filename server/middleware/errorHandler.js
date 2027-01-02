@@ -1,8 +1,10 @@
 const errorHandler = (err, req, res, next) => {
-  console.error('[Travelora Server Error]:', err.message);
-  res.status(err.status || 500).json({
+  const status = Number(err && err.status) || 500;
+  const isProd = process.env.NODE_ENV === 'production';
+  console.error('[Travelora Server Error]:', status, (err && err.name) || 'Error', isProd && status >= 500 ? '' : (err && err.message) || '');
+  res.status(status).json({
     success: false,
-    message: err.message || 'Internal Server Error'
+    message: status >= 500 && isProd ? 'Internal Server Error' : ((err && err.message) || 'Internal Server Error'),
   });
 };
 

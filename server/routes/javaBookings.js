@@ -6,8 +6,7 @@
 // Forwards PII-free timing headers (Server-Timing, X-Booking-Engine, X-Idempotent-Replay)
 // and exposes /bookings/status/:clientRequestId for safe timeout recovery.
 const express = require('express');
-const jwt = require('jsonwebtoken');
-const { protect, JWT_SECRET } = require('../middleware/authMiddleware');
+const { protect, resolveRequestAuth } = require('../middleware/authMiddleware');
 const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
@@ -47,18 +46,24 @@ function copyTimingHeaders(upstream, res, elapsedMs) {
   }
 }
 
-function tryReadJwtUser(req) {
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) return { provided: false, user: null, error: null };
-  const token = header.slice(7).trim();
-  if (!token) return { provided: true, user: null, error: 'MISSING' };
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET);
-    if (!decoded || !decoded.id) return { provided: true, user: null, error: 'INVALID' };
-    return { provided: true, user: { id: String(decoded.id), role: decoded.role || 'user' }, error: null };
-  } catch (err) {
-    return { provided: true, user: null, error: err && err.name === 'TokenExpiredError' ? 'EXPIRED' : 'INVALID' };
+async function tryReadJwtUser(req) {
+  const auth = await resolveRequestAuth(req);
+  if (!auth.provided) return { provided: false, user: null, error: null, status: 200 };
+  if (!auth.ok) {
+    return {
+      provided: true,
+      user: null,
+      error: auth.error,
+      status: auth.status || 401,
+      message: auth.message,
+    };
   }
+  return {
+    provided: true,
+    user: { id: auth.userId, role: auth.user.role, isDemo: Boolean(auth.user.isDemo) },
+    error: null,
+    status: 200,
+  };
 }
 
 async function forward(res, javaPath, options = {}, timeoutMs = BOOKING_TIMEOUT_MS) {
@@ -93,17 +98,17 @@ async function forward(res, javaPath, options = {}, timeoutMs = BOOKING_TIMEOUT_
 }
 
 // Create booking (guest checkout allowed; if a Bearer JWT is sent, it MUST be valid and pins userId).
-router.post('/bookings', bookingLimiter, (req, res) => {
+router.post('/bookings', bookingLimiter, async (req, res) => {
   const payload = { ...(req.body || {}) };
-  const auth = tryReadJwtUser(req);
+  const auth = await tryReadJwtUser(req);
   if (auth.provided) {
     if (!auth.user) {
-      return res.status(401).json({
+      return res.status(auth.status || 401).json({
         success: false,
-        code: 'AUTH_INVALID',
+        code: auth.status === 503 ? 'AUTH_UNAVAILABLE' : 'AUTH_INVALID',
         message: auth.error === 'EXPIRED'
           ? 'Your session has expired. Please sign in again before confirming your booking.'
-          : 'Your session could not be verified. Please sign in again before confirming your booking.',
+          : (auth.message || 'Your session could not be verified. Please sign in again before confirming your booking.'),
       });
     }
     payload.userId = auth.user.id;
@@ -134,12 +139,12 @@ router.get('/bookings/status/:clientRequestId', statusLimiter, async (req, res) 
     });
   }
 
-  const auth = tryReadJwtUser(req);
+  const auth = await tryReadJwtUser(req);
   if (auth.provided && !auth.user) {
-    return res.status(401).json({
+    return res.status(auth.status || 401).json({
       success: false,
-      code: 'AUTH_INVALID',
-      message: 'Your session has expired. Please sign in again to check your booking status.',
+      code: auth.status === 503 ? 'AUTH_UNAVAILABLE' : 'AUTH_INVALID',
+      message: auth.message || 'Your session has expired. Please sign in again to check your booking status.',
     });
   }
 
@@ -178,7 +183,8 @@ router.get('/bookings/status/:clientRequestId', statusLimiter, async (req, res) 
     const ownerId = String(booking?.userId || 'guest-user');
     // Enforce ownership: signed-in users & admins can see their own bookings; guest bookings allow recovery by their unique idempotency key.
     if (ownerId !== 'guest-user') {
-      if (!auth.user || (auth.user.role !== 'admin' && auth.user.id !== ownerId)) {
+      const isLiveAdmin = Boolean(auth.user && !auth.user.isDemo && auth.user.role === 'admin');
+      if (!auth.user || (!isLiveAdmin && auth.user.id !== ownerId)) {
         return res.status(403).json({
           success: false,
           code: 'AUTH_FORBIDDEN',
@@ -233,7 +239,11 @@ router.get('/bookings/:bookingId', protect, async (req, res) => {
     if (upstream.ok) {
       let parsed = null;
       try { parsed = JSON.parse(text); } catch {}
-      if (parsed && req.user.role !== 'admin' && String(parsed.userId) !== req.userId) {
+      if (!parsed || typeof parsed !== 'object') {
+        return res.status(502).json({ success: false, code: 'UPSTREAM_INVALID', message: 'Unable to load your reservation right now.' });
+      }
+      const isLiveAdmin = Boolean(req.user && !req.user.isDemo && req.user._id && req.user.role === 'admin');
+      if (!isLiveAdmin && String(parsed.userId) !== req.userId) {
         return res.status(403).json({ success: false, message: 'Forbidden: You do not have access to this booking.' });
       }
     }

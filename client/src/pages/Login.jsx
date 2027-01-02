@@ -54,20 +54,6 @@ export default function Login() {
     setError(res.message || 'Invalid email or password.');
   };
 
-  const handleQuickFillUser = () => {
-    setEmail('user@travelora.com');
-    setPassword('travelora123');
-    setError('');
-    setInfo('');
-  };
-
-  const handleQuickFillAdmin = () => {
-    setEmail('admin@travelora.com');
-    setPassword('admin123');
-    setError('');
-    setInfo('');
-  };
-
   return (
     <div className="min-h-[80vh] flex items-center justify-center px-4 py-12">
       <div className="card-premium p-8 sm:p-10 w-full max-w-md bg-white space-y-6">
@@ -118,7 +104,7 @@ export default function Login() {
                 type="button"
                 onClick={() => {
                   setError('');
-                  setInfo('For evaluation accounts, use the Demo Traveler or Demo Admin quick-fill buttons below.');
+                  setInfo('Password recovery is not yet self-service. Please contact your administrator or create a new account.');
                 }}
                 className="text-slate-400 hover:text-secondary text-xs"
               >
@@ -150,28 +136,6 @@ export default function Login() {
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
-
-        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs">
-          <span className="font-bold text-slate-600 block text-[11px] uppercase tracking-wider">
-            Demo Credentials (1-Click Fill)
-          </span>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={handleQuickFillUser}
-              className="flex-1 py-1.5 px-2 bg-white rounded-lg border border-slate-200 text-slate-700 font-semibold text-[11px] hover:bg-slate-100"
-            >
-              Demo Traveler
-            </button>
-            <button
-              type="button"
-              onClick={handleQuickFillAdmin}
-              className="flex-1 py-1.5 px-2 bg-slate-800 rounded-lg text-emerald-400 font-semibold text-[11px] hover:bg-slate-700"
-            >
-              Demo Admin
-            </button>
-          </div>
-        </div>
 
         <div className="text-center text-xs text-slate-500 pt-2 border-t border-slate-100">
           Don&apos;t have an account?{' '}

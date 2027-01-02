@@ -1,3 +1,4 @@
+const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const Destination = require('../models/Destination');
 const demoData = require('../data/demoData.json');
 
@@ -7,7 +8,7 @@ exports.getDestinations = async (req, res) => {
     try {
       let filter = {};
       if (category && category !== 'All') {
-        filter.category = new RegExp(category, 'i');
+        filter.category = new RegExp(escapeRegex(category), 'i');
       }
       const destinations = await Destination.find(filter);
       if (destinations && destinations.length > 0) {
@@ -22,7 +23,7 @@ exports.getDestinations = async (req, res) => {
     }
     return res.json({ success: true, data: result });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: 'Could not load destinations.' });
   }
 };
 
@@ -38,6 +39,6 @@ exports.getDestinationById = async (req, res) => {
     if (found) return res.json({ success: true, data: found });
     return res.status(404).json({ success: false, message: 'Destination not found' });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ success: false, message: 'Could not load destinations.' });
   }
 };
